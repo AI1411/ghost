@@ -20,6 +20,7 @@ pub mod platform;
 pub mod port_detail;
 pub mod ports_poll;
 pub mod ports_scan;
+pub mod process_stop;
 pub mod project;
 pub mod runtime;
 pub mod scope;

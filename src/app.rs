@@ -13,6 +13,9 @@ use crate::{
     platform::MountTable,
     port_detail::port_detail_lines,
     ports_poll::{PortsOutcome, PortsPollController},
+    process_stop::{
+        capture_stop_target, execute_process_stop, ProcessStopExecutionReport, ProcessStopTarget,
+    },
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     scope::ScanRoot,
     signals::{evaluate_artifact_signals, ArtifactSignals},
@@ -31,6 +34,7 @@ pub enum AppInput {
     CycleSort,
     ToggleCleanupSelection,
     OpenCleanupReview,
+    OpenProcessStopReview,
     MoveLeft,
     MoveRight,
     ShowDiagnostics,
@@ -107,6 +111,26 @@ pub struct CleanupReviewState {
     pub focus: CleanupReviewFocus,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessStopReviewFocus {
+    Cancel,
+    Confirm,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcessStopReviewPhase {
+    Confirmation,
+    Result(Box<ProcessStopExecutionReport>),
+    Unavailable(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessStopReviewState {
+    pub target: Option<ProcessStopTarget>,
+    pub focus: ProcessStopReviewFocus,
+    pub phase: ProcessStopReviewPhase,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InteractionState {
     pub tab: AppTab,
@@ -130,6 +154,7 @@ pub struct InteractionState {
     pub ports_return: Vec<PortsReturnState>,
     pub cleanup_selections: Vec<CleanupSelection>,
     pub cleanup_review: Option<CleanupReviewState>,
+    pub process_stop_review: Option<ProcessStopReviewState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,8 +232,15 @@ pub enum AppAction {
 type CleanupExecutor =
     fn(&CleanupVerificationReport, Option<&MountTable>, SystemTime) -> CleanupExecutionReport;
 
+type ProcessStopExecutor =
+    fn(&ProcessStopTarget, Option<&MountTable>, SystemTime) -> ProcessStopExecutionReport;
+
 fn default_cleanup_executor() -> CleanupExecutor {
     crate::cleanup::execute_cleanup_report
+}
+
+fn default_process_stop_executor() -> ProcessStopExecutor {
+    execute_process_stop
 }
 
 #[derive(Debug)]
@@ -223,6 +255,7 @@ pub struct AppController {
     mount_table: Option<MountTable>,
     cleanup_execution: Option<CleanupExecutionReport>,
     cleanup_executor: CleanupExecutor,
+    process_stop_executor: ProcessStopExecutor,
     observed_at_override: Option<SystemTime>,
     quitting: bool,
 }
@@ -240,6 +273,7 @@ impl AppController {
             mount_table: None,
             cleanup_execution: None,
             cleanup_executor: default_cleanup_executor(),
+            process_stop_executor: default_process_stop_executor(),
             observed_at_override: None,
             quitting: false,
         }
@@ -257,6 +291,7 @@ impl AppController {
         self.interaction.diagnostics_open
             || self.interaction.help_open
             || self.interaction.cleanup_review.is_some()
+            || self.interaction.process_stop_review.is_some()
     }
 
     pub fn set_scan_roots(&mut self, roots: Vec<ScanRoot>) {
@@ -270,6 +305,11 @@ impl AppController {
     #[cfg(test)]
     fn set_cleanup_executor(&mut self, executor: CleanupExecutor) {
         self.cleanup_executor = executor;
+    }
+
+    #[cfg(test)]
+    fn set_process_stop_executor(&mut self, executor: ProcessStopExecutor) {
+        self.process_stop_executor = executor;
     }
 
     pub fn cleanup_execution(&self) -> Option<&CleanupExecutionReport> {
@@ -289,6 +329,7 @@ impl AppController {
         self.interaction.diagnostics_open = false;
         self.interaction.help_open = false;
         self.interaction.cleanup_review = None;
+        self.interaction.process_stop_review = None;
         self.interaction.overlay_scroll = 0;
         self.interaction.selection_key = None;
         self.interaction.scroll = 0;
@@ -317,6 +358,11 @@ impl AppController {
         viewport_height: usize,
         viewport_width: usize,
     ) -> Vec<AppAction> {
+        if self.interaction.process_stop_review.is_some()
+            && !matches!(input, AppInput::Quit | AppInput::Resize)
+        {
+            return self.handle_process_stop_review_input(input, viewport_height, viewport_width);
+        }
         if self.interaction.cleanup_review.is_some()
             && !matches!(input, AppInput::Quit | AppInput::Resize)
         {
@@ -463,6 +509,31 @@ impl AppController {
                     report: self.verify_cleanup(),
                     focus: CleanupReviewFocus::Cancel,
                 });
+                self.interaction.overlay_scroll = 0;
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::OpenProcessStopReview => {
+                if self.interaction.tab != AppTab::Ports || self.is_overlay_open() {
+                    return Vec::new();
+                }
+                let selected_at = self.observed_at_override.unwrap_or_else(SystemTime::now);
+                let state = match self
+                    .selected_port_listener()
+                    .map(|listener| capture_stop_target(&listener, selected_at))
+                {
+                    Some(Ok(target)) => ProcessStopReviewState {
+                        target: Some(target),
+                        focus: ProcessStopReviewFocus::Cancel,
+                        phase: ProcessStopReviewPhase::Confirmation,
+                    },
+                    Some(Err(error)) => ProcessStopReviewState {
+                        target: None,
+                        focus: ProcessStopReviewFocus::Cancel,
+                        phase: ProcessStopReviewPhase::Unavailable(error.message()),
+                    },
+                    None => return Vec::new(),
+                };
+                self.interaction.process_stop_review = Some(state);
                 self.interaction.overlay_scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
@@ -1059,6 +1130,80 @@ impl AppController {
             })
     }
 
+    fn handle_process_stop_review_input(
+        &mut self,
+        input: AppInput,
+        viewport_height: usize,
+        viewport_width: usize,
+    ) -> Vec<AppAction> {
+        if self.interaction.process_stop_review.is_none() {
+            return Vec::new();
+        }
+        match input {
+            AppInput::MoveLeft | AppInput::MoveRight => {
+                if let Some(review) = self.interaction.process_stop_review.as_mut() {
+                    if matches!(review.phase, ProcessStopReviewPhase::Confirmation) {
+                        review.focus = match review.focus {
+                            ProcessStopReviewFocus::Cancel => ProcessStopReviewFocus::Confirm,
+                            ProcessStopReviewFocus::Confirm => ProcessStopReviewFocus::Cancel,
+                        };
+                    }
+                }
+            }
+            AppInput::MoveUp | AppInput::MoveDown => {
+                let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
+                self.interaction.overlay_scroll = if input == AppInput::MoveDown {
+                    (self.interaction.overlay_scroll + 1).min(max_scroll)
+                } else {
+                    self.interaction.overlay_scroll.saturating_sub(1)
+                };
+            }
+            AppInput::PageUp | AppInput::PageDown => {
+                let page = detail_capacity(viewport_height);
+                let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
+                self.interaction.overlay_scroll = if input == AppInput::PageDown {
+                    (self.interaction.overlay_scroll + page).min(max_scroll)
+                } else {
+                    self.interaction.overlay_scroll.saturating_sub(page)
+                };
+            }
+            AppInput::Enter => {
+                let Some(review) = self.interaction.process_stop_review.as_ref() else {
+                    return Vec::new();
+                };
+                match &review.phase {
+                    ProcessStopReviewPhase::Unavailable(_) | ProcessStopReviewPhase::Result(_) => {
+                        self.interaction.process_stop_review = None;
+                        self.interaction.overlay_scroll = 0;
+                    }
+                    ProcessStopReviewPhase::Confirmation => {
+                        if review.focus == ProcessStopReviewFocus::Cancel {
+                            self.interaction.process_stop_review = None;
+                            self.interaction.overlay_scroll = 0;
+                        } else if let Some(target) = review.target.clone() {
+                            let report = (self.process_stop_executor)(
+                                &target,
+                                self.mount_table.as_ref(),
+                                self.observed_at_override.unwrap_or_else(SystemTime::now),
+                            );
+                            if let Some(review) = self.interaction.process_stop_review.as_mut() {
+                                review.phase = ProcessStopReviewPhase::Result(Box::new(report));
+                                review.focus = ProcessStopReviewFocus::Cancel;
+                            }
+                            self.interaction.overlay_scroll = 0;
+                        }
+                    }
+                }
+            }
+            AppInput::Escape => {
+                self.interaction.process_stop_review = None;
+                self.interaction.overlay_scroll = 0;
+            }
+            _ => return Vec::new(),
+        }
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
     fn handle_cleanup_review_input(
         &mut self,
         input: AppInput,
@@ -1153,7 +1298,9 @@ impl AppController {
 
     fn overlay_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {
         let snapshot = self.snapshot();
-        let line_count = if self.interaction.cleanup_review.is_some() {
+        let line_count = if self.interaction.process_stop_review.is_some() {
+            crate::ui::process_stop_review_text_lines(&snapshot, viewport_width).len()
+        } else if self.interaction.cleanup_review.is_some() {
             crate::ui::cleanup_review_text_lines(&snapshot, viewport_width).len()
         } else if self.interaction.diagnostics_open {
             crate::ui::diagnostic_text_lines(&snapshot, viewport_width).len()
@@ -1305,6 +1452,24 @@ impl AppController {
             keys.push(listener_key(missing));
         }
         keys
+    }
+
+    fn selected_port_listener(&self) -> Option<Listener> {
+        let keys = self.current_port_keys();
+        let selected = match self.interaction.selection_key.as_ref() {
+            Some(key) if keys.contains(key) => Some(key.clone()),
+            Some(_) => None,
+            None => keys.first().cloned(),
+        }?;
+        self.runtime
+            .ports
+            .value()
+            .and_then(|listeners| {
+                listeners
+                    .iter()
+                    .find(|listener| listener_key(listener) == selected)
+            })
+            .cloned()
     }
 
     fn selected_storage_artifact(&self) -> Option<Artifact> {
@@ -3162,5 +3327,102 @@ mod tests {
         });
 
         assert_eq!(app.runtime.ports, before);
+    }
+
+    fn stoppable_listener(port: u16) -> Listener {
+        let mut item = listener(port, None);
+        item.key.pid = std::process::id();
+        item.key.start_token = "stable-test-start".to_string();
+        item.owner_uid = Some(unsafe { libc::geteuid() });
+        item.process_name = Some("ghost-test".to_string());
+        item.working_directory =
+            Measurement::complete(std::env::current_dir().unwrap().canonicalize().unwrap());
+        item.started_at = Measurement::complete(SystemTime::now());
+        item
+    }
+
+    fn fake_process_stop_executor(
+        target: &ProcessStopTarget,
+        _mount_table: Option<&MountTable>,
+        executed_at: SystemTime,
+    ) -> ProcessStopExecutionReport {
+        ProcessStopExecutionReport {
+            target: target.clone(),
+            executed_at,
+            status: crate::process_stop::ProcessStopExecutionStatus::Signaled,
+            post_state: crate::process_stop::ProcessPostState::Exited,
+        }
+    }
+
+    fn process_stop_app(listener: Listener) -> AppController {
+        let mut app = AppController::new();
+        app.startup();
+        app.set_observed_at(T0);
+        app.set_process_stop_executor(fake_process_stop_executor);
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![listener.clone()],
+            },
+            T0,
+        );
+        app.interaction.tab = AppTab::Ports;
+        app.interaction.selection_key = Some(listener_key(&listener));
+        app
+    }
+
+    #[test]
+    fn process_stop_review_starts_on_cancel_and_cancel_executes_nothing() {
+        let mut app = process_stop_app(stoppable_listener(49152));
+
+        app.handle_input(AppInput::OpenProcessStopReview, 0, 24, 80);
+        let review = app.interaction.process_stop_review.as_ref().unwrap();
+        assert_eq!(review.focus, ProcessStopReviewFocus::Cancel);
+        assert!(matches!(review.phase, ProcessStopReviewPhase::Confirmation));
+        let lines = crate::ui::process_stop_review_text_lines(&app.snapshot(), 80).join("\n");
+        assert!(lines.contains("Cancel"));
+        assert!(lines.contains("SIGTERM is requested once"));
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        assert!(app.interaction.process_stop_review.is_none());
+    }
+
+    #[test]
+    fn process_stop_confirmation_executes_once_and_shows_result_before_closing() {
+        let mut app = process_stop_app(stoppable_listener(49153));
+
+        app.handle_input(AppInput::OpenProcessStopReview, 0, 24, 80);
+        app.handle_input(AppInput::MoveRight, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        let review = app.interaction.process_stop_review.as_ref().unwrap();
+        assert!(matches!(review.phase, ProcessStopReviewPhase::Result(_)));
+        let lines = crate::ui::process_stop_review_text_lines(&app.snapshot(), 80).join("\n");
+        assert!(lines.contains("SIGTERM was requested once"));
+        assert!(lines.contains("Current state: process exited"));
+        assert!(lines.contains("No additional stop was attempted"));
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert!(app.interaction.process_stop_review.is_none());
+    }
+
+    #[test]
+    fn process_stop_unavailable_identity_never_executes() {
+        let mut item = stoppable_listener(49154);
+        item.started_at = Measurement::unknown();
+        let mut app = process_stop_app(item);
+
+        app.handle_input(AppInput::OpenProcessStopReview, 0, 24, 80);
+        let review = app.interaction.process_stop_review.as_ref().unwrap();
+        assert!(matches!(
+            review.phase,
+            ProcessStopReviewPhase::Unavailable(_)
+        ));
+        let lines = crate::ui::process_stop_review_text_lines(&app.snapshot(), 80).join("\n");
+        assert!(lines.contains("No process was signaled"));
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert!(app.interaction.process_stop_review.is_none());
     }
 }

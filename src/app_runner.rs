@@ -276,6 +276,7 @@ fn map_input(
         KeyCode::Char('q') => AppInput::Quit,
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
         KeyCode::Char('c') => AppInput::OpenCleanupReview,
+        KeyCode::Char('x') => AppInput::OpenProcessStopReview,
         KeyCode::Char('r') => AppInput::Rescan,
         KeyCode::Char('p') => AppInput::JumpToPorts,
         KeyCode::Char('/') => AppInput::StartSearch,
@@ -523,6 +524,16 @@ mod tests {
                 false
             ),
             AppInput::OpenCleanupReview
+        );
+        assert_eq!(
+            map_input(
+                KeyCode::Char('x'),
+                KeyModifiers::empty(),
+                false,
+                false,
+                false
+            ),
+            AppInput::OpenProcessStopReview
         );
         assert_eq!(
             map_input(
