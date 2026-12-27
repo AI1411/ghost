@@ -86,13 +86,19 @@ pub fn detect_artifact(path: &Path) -> ArtifactDetection {
             DetectionRule::NextBuildOutputWithPackageJson,
         )
     } else if name == "target" {
-        detect_with_parent_marker(
-            path,
-            "Cargo.toml",
-            ArtifactKind::RustTarget,
-            ArtifactCategory::BuildOutput,
-            DetectionRule::RustTargetWithCargoToml,
-        )
+        match std::fs::symlink_metadata(path.join("Cargo.toml")) {
+            Ok(_) => ArtifactDetection::NotArtifact,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => detect_with_parent_marker(
+                path,
+                "Cargo.toml",
+                ArtifactKind::RustTarget,
+                ArtifactCategory::BuildOutput,
+                DetectionRule::RustTargetWithCargoToml,
+            ),
+            Err(error) => {
+                ArtifactDetection::Inconclusive(issue_for_path(&path.join("Cargo.toml"), &error))
+            }
+        }
     } else {
         ArtifactDetection::NotArtifact
     }
@@ -246,6 +252,20 @@ mod tests {
             .expect("marker symlink");
 
         assert_eq!(detect_artifact(&node), ArtifactDetection::NotArtifact);
+    }
+
+    #[test]
+    fn a_rust_project_named_target_is_not_a_build_output() {
+        let (_temp, root) = canonical_tempdir();
+        let target_project = root.join("workspace/target");
+        std::fs::create_dir_all(&target_project).expect("target project");
+        std::fs::write(root.join("workspace/Cargo.toml"), "[workspace]").expect("workspace marker");
+        std::fs::write(target_project.join("Cargo.toml"), "[package]").expect("package marker");
+
+        assert_eq!(
+            detect_artifact(&target_project),
+            ArtifactDetection::NotArtifact
+        );
     }
 
     #[test]

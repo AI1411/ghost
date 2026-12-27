@@ -2,6 +2,7 @@ pub mod app;
 pub mod app_runner;
 pub mod cache;
 pub mod candidates;
+pub mod cleanup;
 pub mod cli;
 pub mod correlation;
 pub mod detect;

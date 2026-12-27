@@ -151,13 +151,13 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         prepared = False
         while time.monotonic() < prepare_deadline and process.poll() is None:
             pump(0.01)
-            if contains(screen, "0001/node_modules") and contains(screen, "0002/node_modules"):
+            if contains(screen, "001/node_modules") and contains(screen, "002/node_modules"):
                 prepared = True
                 break
         if not prepared:
             missed.append("prepare narrowing search")
         else:
-            for key in (b"/", b"000"):
+            for key in (b"/", b"00"):
                 os.write(master, key)
                 pump(0.01)
             scan_states.append("disk: scanning" in screen.text())
@@ -167,7 +167,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
             reflected = False
             while time.monotonic() < deadline and process.poll() is None:
                 pump(0.005)
-                if contains(screen, "0001/node_modules") and screen_without(screen, "0002/node_modules"):
+                if contains(screen, "001/node_modules") and screen_without(screen, "002/node_modules"):
                     operations.append(
                         {"operation": "narrow search input", "latency_ms": (time.monotonic() - sent_at) * 1000}
                     )
@@ -184,7 +184,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         reflected = False
         while time.monotonic() < deadline and process.poll() is None:
             pump(0.005)
-            if contains(screen, "search: 0001"):
+            if contains(screen, "search: 001"):
                 operations.append(
                     {"operation": "confirm narrowing search", "latency_ms": (time.monotonic() - sent_at) * 1000}
                 )
@@ -201,7 +201,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         reflected = False
         while time.monotonic() < deadline and process.poll() is None:
             pump(0.005)
-            if contains(screen, "ghost - Storage") and screen_without(screen, "search: 0001"):
+            if contains(screen, "ghost - Storage") and screen_without(screen, "search: 001"):
                 operations.append(
                     {"operation": "clear search", "latency_ms": (time.monotonic() - sent_at) * 1000}
                 )
