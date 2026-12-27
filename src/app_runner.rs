@@ -109,16 +109,35 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                 events.push(event);
             }
         }
-        for event in events {
-            execute_actions(
-                app.handle_disk_event(event),
-                &mut terminal,
-                &mut disk_worker,
-                &plan,
-                &mut ports,
-                &ports_tx,
-                &mut stop,
-            )?;
+        if !events.is_empty() {
+            let mut latest_render = None;
+            for event in events {
+                for action in app.handle_disk_event(event) {
+                    match action {
+                        AppAction::Render(snapshot) => latest_render = Some(snapshot),
+                        action => execute_actions(
+                            vec![action],
+                            &mut terminal,
+                            &mut disk_worker,
+                            &plan,
+                            &mut ports,
+                            &ports_tx,
+                            &mut stop,
+                        )?,
+                    }
+                }
+            }
+            if let Some(snapshot) = latest_render {
+                execute_actions(
+                    vec![AppAction::Render(snapshot)],
+                    &mut terminal,
+                    &mut disk_worker,
+                    &plan,
+                    &mut ports,
+                    &ports_tx,
+                    &mut stop,
+                )?;
+            }
         }
         disk_worker.reap_finished(&plan);
 
