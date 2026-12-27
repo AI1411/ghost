@@ -28,6 +28,7 @@ pub mod storage_detail;
 pub mod summary;
 pub mod tcp_table;
 pub mod terminal;
+pub mod trash;
 pub mod ui;
 pub mod volume;
 pub mod walk;

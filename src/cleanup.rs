@@ -10,6 +10,7 @@ use crate::{
     },
     platform::{inspect_link_free, LinkInspection, MountTable},
     project::{find_project_boundary, BoundaryOutcome},
+    trash::{cleanup_environment_supported, move_to_trash, TrashMoveError},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,6 +56,7 @@ pub enum CleanupHoldReason {
     BoundaryUnknown,
     PortsUnavailable,
     Live,
+    UnsupportedEnvironment,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +101,91 @@ impl CleanupVerificationReport {
                 .filter(|item| item.decision == CleanupDecision::Candidate)
                 .map(|item| item.selection.size_at_selection),
         )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupExecutionStatus {
+    Moved { destination: PathBuf },
+    Held(CleanupHoldReason),
+    Failed { reason: String },
+    Unknown { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupItemExecution {
+    pub selection: CleanupSelection,
+    pub status: CleanupExecutionStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupExecutionReport {
+    pub executed_at: SystemTime,
+    pub items: Vec<CleanupItemExecution>,
+}
+
+impl CleanupExecutionReport {
+    pub fn moved_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| matches!(item.status, CleanupExecutionStatus::Moved { .. }))
+            .count()
+    }
+}
+
+pub fn execute_cleanup_report(
+    report: &CleanupVerificationReport,
+    ports: &Observation<Vec<Listener>>,
+    mount_table: Option<&MountTable>,
+    executed_at: SystemTime,
+) -> CleanupExecutionReport {
+    let items = report
+        .items
+        .iter()
+        .map(|item| {
+            let selection = item.selection.clone();
+            let status = match &item.decision {
+                CleanupDecision::Hold(reason) => CleanupExecutionStatus::Held(reason.clone()),
+                CleanupDecision::Candidate => {
+                    execute_cleanup_candidate(&selection, ports, mount_table)
+                }
+            };
+            CleanupItemExecution { selection, status }
+        })
+        .collect();
+    CleanupExecutionReport { executed_at, items }
+}
+
+fn execute_cleanup_candidate(
+    selection: &CleanupSelection,
+    ports: &Observation<Vec<Listener>>,
+    mount_table: Option<&MountTable>,
+) -> CleanupExecutionStatus {
+    match verify_cleanup_decision(selection, ports, mount_table) {
+        CleanupDecision::Hold(reason) => return CleanupExecutionStatus::Held(reason),
+        CleanupDecision::Candidate => {}
+    }
+    let Some(expected_identity) = selection.artifact_identity else {
+        return CleanupExecutionStatus::Held(CleanupHoldReason::IdentityUnknown);
+    };
+    match move_to_trash(&selection.path, expected_identity) {
+        Ok(moved) => CleanupExecutionStatus::Moved {
+            destination: moved.destination,
+        },
+        Err(TrashMoveError::IdentityMismatch { .. }) => CleanupExecutionStatus::Unknown {
+            reason: "the moved item identity did not match the confirmed target".to_string(),
+        },
+        Err(error) => {
+            let reason = match error {
+                TrashMoveError::Unsupported(reason) | TrashMoveError::Failed(reason) => reason,
+                TrashMoveError::IdentityMismatch { .. } => unreachable!(),
+            };
+            if file_identity(&selection.path) == Some(expected_identity) {
+                CleanupExecutionStatus::Failed { reason }
+            } else {
+                CleanupExecutionStatus::Unknown { reason }
+            }
+        }
     }
 }
 
@@ -210,6 +297,14 @@ fn verify_cleanup_decision(
     if !parent_writable(&parent) {
         return hold(CleanupHoldReason::PermissionDenied(parent));
     }
+    if !cleanup_environment_supported(
+        &selection.path,
+        &parent,
+        current_boundary.as_deref(),
+        mount_table,
+    ) {
+        return hold(CleanupHoldReason::UnsupportedEnvironment);
+    }
 
     let listeners = match ports {
         Observation::Success { value, .. } => value,
@@ -304,6 +399,7 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
 mod tests {
     use super::*;
     use crate::domain::{AddressFamily, Completeness, EndpointKey};
+    use crate::platform::test_mount_table;
 
     #[test]
     fn dependencies_and_build_outputs_are_candidates_but_shared_caches_are_not() {
@@ -464,10 +560,11 @@ mod tests {
         selection: &CleanupSelection,
         ports: &Observation<Vec<Listener>>,
     ) -> CleanupVerificationReport {
+        let mount_table = test_mount_table();
         verify_cleanup_selections(
             std::slice::from_ref(selection),
             ports,
-            None,
+            Some(&mount_table),
             SystemTime::UNIX_EPOCH,
         )
     }
@@ -486,7 +583,7 @@ mod tests {
 
         assert_eq!(only_decision(&report), &CleanupDecision::Candidate);
         assert_eq!(report.movable_count(), 1);
-        assert!(!report.is_stale_for(&[selection], &ports, None));
+        assert!(!report.is_stale_for(&[selection], &ports, Some(&test_mount_table())));
     }
 
     #[test]
@@ -599,11 +696,11 @@ mod tests {
         let selection = fixture.selection();
         let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
         let report = verify(&selection, &ports);
-        assert!(!report.is_stale_for(&[selection.clone()], &ports, None));
+        assert!(!report.is_stale_for(&[selection.clone()], &ports, Some(&test_mount_table())));
 
         std::fs::remove_dir_all(&fixture.artifact).unwrap();
 
-        assert!(report.is_stale_for(&[selection], &ports, None));
+        assert!(report.is_stale_for(&[selection], &ports, Some(&test_mount_table())));
     }
 
     #[test]
@@ -614,10 +711,52 @@ mod tests {
         let ports = successful_ports(Vec::new(), first_time);
         let report = verify(&selection, &ports);
 
-        assert!(!report.is_stale_for(&[selection.clone()], &ports, None));
-        assert!(report.is_stale_for(&[], &ports, None));
+        assert!(!report.is_stale_for(&[selection.clone()], &ports, Some(&test_mount_table())));
+        assert!(report.is_stale_for(&[], &ports, Some(&test_mount_table())));
         let refreshed =
             successful_ports(Vec::new(), first_time + std::time::Duration::from_secs(1));
-        assert!(report.is_stale_for(&[selection], &refreshed, None));
+        assert!(report.is_stale_for(&[selection], &refreshed, Some(&test_mount_table())));
+    }
+    #[test]
+    fn execution_holds_a_changed_target_and_leaves_it_in_place() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+        let report = verify(&selection, &ports);
+        assert_eq!(only_decision(&report), &CleanupDecision::Candidate);
+        std::fs::rename(&fixture.artifact, fixture.project.join("replaced-original")).unwrap();
+        std::fs::create_dir(&fixture.artifact).unwrap();
+        std::fs::write(fixture.artifact.join("index.js"), "new").unwrap();
+        let mount_table = test_mount_table();
+
+        let execution =
+            execute_cleanup_report(&report, &ports, Some(&mount_table), SystemTime::UNIX_EPOCH);
+
+        assert_eq!(
+            execution.items[0].status,
+            CleanupExecutionStatus::Held(CleanupHoldReason::Replaced)
+        );
+        assert!(fixture.artifact.is_dir());
+        assert_eq!(
+            std::fs::read_to_string(fixture.artifact.join("index.js")).unwrap(),
+            "new"
+        );
+    }
+
+    #[test]
+    fn execution_holds_when_the_environment_cannot_be_reverified() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+        let report = verify(&selection, &ports);
+        assert_eq!(only_decision(&report), &CleanupDecision::Candidate);
+
+        let execution = execute_cleanup_report(&report, &ports, None, SystemTime::UNIX_EPOCH);
+
+        assert_eq!(
+            execution.items[0].status,
+            CleanupExecutionStatus::Held(CleanupHoldReason::UnsupportedEnvironment)
+        );
+        assert!(fixture.artifact.is_dir());
     }
 }
