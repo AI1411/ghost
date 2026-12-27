@@ -10,13 +10,16 @@ use ratatui::{
 };
 
 use crate::{
-    app::{artifact_key, list_capacity, storage_list_capacity, AppTab, RenderSnapshot},
+    app::{
+        artifact_key, detail_capacity, list_capacity, storage_list_capacity, AppTab, RenderSnapshot,
+    },
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
     },
     domain::{ByteCount, Observation},
     overview::category_name,
     runtime::DiskScanStatus,
+    storage_detail::storage_detail_lines,
     summary::format_byte_count,
 };
 use std::time::SystemTime;
@@ -170,6 +173,9 @@ fn share_display(category_total: ByteCount, dev_files: ByteCount) -> String {
 }
 
 fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    if snapshot.interaction.detail_key.is_some() {
+        return storage_detail_view_lines(snapshot, width, height);
+    }
     let filter = snapshot
         .interaction
         .storage_kind_filter
@@ -233,6 +239,44 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         }
     }
     build_lines(1)
+}
+
+fn storage_detail_view_lines(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    let key = snapshot.interaction.detail_key.as_ref();
+    let item = key.and_then(|key| {
+        snapshot
+            .artifacts
+            .iter()
+            .find(|item| artifact_key(&item.artifact.path) == *key)
+    });
+    let detail = item
+        .map(|item| storage_detail_lines(item, width))
+        .unwrap_or_else(|| {
+            vec![
+                "STORAGE DETAIL".to_string(),
+                "The selected artifact is no longer present.".to_string(),
+            ]
+        });
+    let capacity = detail_capacity(height);
+    let max_scroll = detail.len().saturating_sub(capacity);
+    let scroll = snapshot.interaction.detail_scroll.min(max_scroll);
+    let mut lines = detail
+        .iter()
+        .skip(scroll)
+        .take(capacity)
+        .cloned()
+        .collect::<Vec<_>>();
+    let remaining = detail.len().saturating_sub(scroll + capacity);
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more lines (Down) - Esc back"));
+    } else {
+        lines.push("Esc back".to_string());
+    }
+    lines
 }
 
 fn choose_storage_selection(
@@ -510,6 +554,8 @@ mod tests {
                 storage_kind_filter: None,
                 selection_key: None,
                 scroll: 0,
+                detail_key: None,
+                detail_scroll: 0,
             },
             disk: DiskScanStatus::NotStarted,
             disk_target_count: 0,

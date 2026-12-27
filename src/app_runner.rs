@@ -70,6 +70,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                         map_input(key.code, key.modifiers),
                         started.elapsed().as_millis() as u64,
                         usize::from(terminal.size()?.height),
+                        usize::from(terminal.size()?.width),
                     ));
                 }
             }
@@ -198,6 +199,7 @@ fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
         KeyCode::PageUp => AppInput::PageUp,
         KeyCode::PageDown => AppInput::PageDown,
         KeyCode::Enter => AppInput::Enter,
+        KeyCode::Esc => AppInput::Escape,
         KeyCode::Char(character) => AppInput::SearchChar(character),
         _ => AppInput::Other,
     }

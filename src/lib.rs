@@ -22,6 +22,7 @@ pub mod project;
 pub mod runtime;
 pub mod scope;
 pub mod signals;
+pub mod storage_detail;
 pub mod summary;
 pub mod tcp_table;
 pub mod terminal;
