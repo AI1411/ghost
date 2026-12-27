@@ -10,6 +10,7 @@ use crate::{
     domain::{
         EndpointKey, IssueCause, IssueDetail, IssueSource, IssueSubject, Listener, Measurement,
     },
+    listeners::{deduplicate_listeners, temporary_start_token},
     lsof::parse_lsof_nul,
 };
 
@@ -131,6 +132,8 @@ pub struct MacPortsFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MacPortsReport {
     pub listeners: Vec<Listener>,
+    pub process_count: usize,
+    pub listener_count: usize,
     pub issues: Vec<IssueDetail>,
     pub failures: Vec<MacPortsFailure>,
 }
@@ -289,7 +292,7 @@ pub fn scan_macos_listeners(
             )
         } else {
             (
-                format!("scan-{scan_sequence}-{}", listener.pid),
+                temporary_start_token(scan_sequence, listener.pid),
                 Measurement::unknown(),
                 listener.command.clone(),
                 None,
@@ -327,16 +330,12 @@ pub fn scan_macos_listeners(
         });
     }
 
-    let mut unique_listeners = Vec::new();
-    let mut seen_keys = HashSet::new();
-    for listener in listeners {
-        if seen_keys.insert(listener.key.clone()) {
-            unique_listeners.push(listener);
-        }
-    }
+    let inventory = deduplicate_listeners(listeners);
 
     MacPortsScan::Report(MacPortsReport {
-        listeners: unique_listeners,
+        listeners: inventory.listeners,
+        process_count: inventory.process_count,
+        listener_count: inventory.listener_count,
         issues,
         failures,
     })
@@ -567,6 +566,8 @@ mod tests {
             panic!("expected report");
         };
         assert_eq!(report.listeners.len(), 2);
+        assert_eq!(report.listener_count, 2);
+        assert_eq!(report.process_count, 1);
         let first = &report.listeners[0];
         assert_eq!(first.key.start_token, "1798351200");
         assert_eq!(first.owner_uid, Some(501));
@@ -603,7 +604,7 @@ mod tests {
         assert!(report.listeners[0]
             .key
             .start_token
-            .starts_with("scan-9-100"));
+            .starts_with("ghost-temporary-start:9:100"));
         assert_eq!(report.listeners[0].started_at.value, None);
         assert_eq!(report.listeners[0].process_name.as_deref(), Some("server"));
     }

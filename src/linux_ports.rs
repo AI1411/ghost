@@ -11,12 +11,15 @@ use crate::{
         AddressFamily, EndpointKey, IssueCause, IssueDetail, IssueSource, IssueSubject, Listener,
         Measurement,
     },
+    listeners::deduplicate_listeners,
     tcp_table::{parse_proc_net_tcp, TcpSocketEntry},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinuxPortsReport {
     pub listeners: Vec<Listener>,
+    pub process_count: usize,
+    pub listener_count: usize,
     pub issues: Vec<IssueDetail>,
 }
 
@@ -88,9 +91,14 @@ pub fn scan_linux_listeners(
         }
     }
     listeners.sort_by(|left, right| left.key.cmp(&right.key));
-    listeners.dedup_by(|left, right| left.key == right.key);
+    let inventory = deduplicate_listeners(listeners);
 
-    LinuxPortsReport { listeners, issues }
+    LinuxPortsReport {
+        listeners: inventory.listeners,
+        process_count: inventory.process_count,
+        listener_count: inventory.listener_count,
+        issues,
+    }
 }
 
 fn scan_processes(proc_root: &Path, effective_uid: u32) -> (Vec<LinuxProcess>, Vec<IssueDetail>) {
@@ -618,6 +626,8 @@ mod tests {
         let report = scan_linux_listeners(&proc_root, &tcp, "", "", 1000, 1_000, 100);
 
         assert_eq!(report.listeners.len(), 1);
+        assert_eq!(report.listener_count, 1);
+        assert_eq!(report.process_count, 1);
     }
 
     #[test]
@@ -672,6 +682,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![123, 124]
         );
+        assert_eq!(report.listener_count, 2);
+        assert_eq!(report.process_count, 2);
     }
 
     #[test]
