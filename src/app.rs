@@ -188,6 +188,7 @@ pub struct AppController {
     missing_listener: Option<Listener>,
     interaction: InteractionState,
     scan_roots: Vec<ScanRoot>,
+    observed_at_override: Option<SystemTime>,
     quitting: bool,
 }
 
@@ -201,6 +202,7 @@ impl AppController {
             missing_listener: None,
             interaction: InteractionState::default(),
             scan_roots: Vec::new(),
+            observed_at_override: None,
             quitting: false,
         }
     }
@@ -219,6 +221,10 @@ impl AppController {
 
     pub fn set_scan_roots(&mut self, roots: Vec<ScanRoot>) {
         self.scan_roots = roots;
+    }
+
+    pub fn set_observed_at(&mut self, observed_at: SystemTime) {
+        self.observed_at_override = Some(observed_at);
     }
 
     pub fn startup(&mut self) -> Vec<AppAction> {
@@ -1106,7 +1112,7 @@ impl AppController {
             crate::runtime::DiskScanStatus::Partial { .. } => OverviewMeasurement::Partial,
             crate::runtime::DiskScanStatus::Failure { .. } => OverviewMeasurement::Failure,
         };
-        let observed_at = SystemTime::now();
+        let observed_at = self.observed_at_override.unwrap_or_else(SystemTime::now);
         let overview = build_overview(
             &artifacts,
             &self.runtime.ports,
