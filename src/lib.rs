@@ -6,6 +6,7 @@ pub mod cli;
 pub mod correlation;
 pub mod detect;
 pub mod disk_worker;
+pub mod display;
 pub mod domain;
 pub mod linux_ports;
 pub mod listeners;
