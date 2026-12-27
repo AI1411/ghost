@@ -712,6 +712,7 @@ impl AppController {
     }
 
     pub fn handle_disk_event(&mut self, event: DiskWorkerEvent) -> Vec<AppAction> {
+        let is_completion = matches!(event, DiskWorkerEvent::Completed { .. });
         let runtime_event = match event {
             DiskWorkerEvent::Progress {
                 generation,
@@ -767,6 +768,14 @@ impl AppController {
 
         if let Some(event) = runtime_event {
             reduce(&mut self.runtime, event);
+        }
+        if is_completion && self.interaction.tab == AppTab::Storage {
+            let keys = self.current_storage_keys();
+            if let Some(selected) = self.interaction.selection_key.as_ref() {
+                if let Some(index) = keys.iter().position(|key| key == selected) {
+                    self.interaction.scroll = index;
+                }
+            }
         }
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }
@@ -2129,6 +2138,7 @@ mod tests {
 
         assert_eq!(sorted_paths(&app), vec!["/repo/a", "/repo/z", "/repo/m"]);
         assert_eq!(app.interaction.selection_key, Some(selected));
+        assert_eq!(app.interaction.scroll, 1);
 
         app.handle_input(AppInput::CycleSort, 0, 24, 80);
         assert_eq!(app.interaction.storage_sort, StorageSort::Oldest);
