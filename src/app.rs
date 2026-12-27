@@ -624,7 +624,12 @@ impl AppController {
             AppTab::Overview => snapshot
                 .artifacts
                 .iter()
-                .filter(|item| item.artifact.kind == snapshot.overview.selected_category)
+                .filter(|item| {
+                    snapshot
+                        .overview
+                        .selected_largest()
+                        .is_some_and(|largest| item.artifact.path == largest.path)
+                })
                 .collect(),
             AppTab::Storage => {
                 let visible = snapshot
@@ -1273,6 +1278,46 @@ mod tests {
         app.interaction.selection_key =
             Some(artifact_key(std::path::Path::new("/repo/app/node_modules")));
         app
+    }
+
+    #[test]
+    fn overview_p_uses_only_the_displayed_largest_artifact() {
+        let mut app = AppController::new();
+        app.startup();
+        for item in [
+            artifact(
+                "/repo/large/node_modules",
+                Some("/repo/large"),
+                ByteCount::Exact(200),
+                0,
+            ),
+            artifact(
+                "/repo/small/node_modules",
+                Some("/repo/small"),
+                ByteCount::Exact(100),
+                0,
+            ),
+        ] {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact: item,
+            });
+        }
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![listener(3000, Some("/repo/small"))],
+            },
+            T0,
+        );
+
+        app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+
+        assert_eq!(app.interaction.tab, AppTab::Overview);
     }
 
     #[test]
