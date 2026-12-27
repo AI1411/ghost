@@ -6,7 +6,7 @@
 
 | OS | 採用する方法 | 提供条件 | 採用しない方法 |
 | --- | --- | --- | --- |
-| Linux | `pidfd_open(pid, 0)` でプロセスを固定し、`pidfd_send_signal(pidfd, SIGTERM, NULL, 0)` を一度だけ送る | `pidfd_open` / `pidfd_send_signal` が実行環境で使え、`/proc` から所有者・開始 tick・cwd・socket inode を再確認できる | 数値 PID だけへの `kill`、PID 再利用後の推測、SIGKILL、自動再試行 |
+| Linux | `pidfd_open(pid, 0)` でプロセスを固定し、`pidfd_send_signal(pidfd, SIGTERM, NULL, 0)` を一度だけ送る | `pidfd_open` / `pidfd_send_signal` が実行環境で使え、`/proc` から所有者・開始 tick・cwd・socket inode・exec 時 auxiliary vector を再確認できる | 数値 PID だけへの `kill`、PID 再利用後の推測、SIGKILL、自動再試行 |
 | macOS | `PROC_PIDUNIQIDENTIFIERINFO` で `p_uniqueid` / `p_idversion` を読み、pid と `p_idversion` を持つ audit token を `proc_signal_with_audittoken(token, SIGTERM)` へ一度だけ渡す | 専用子プロセスによる実行時 probe で、誤った `p_idversion` が `ESRCH`、一致 token だけが SIGTERM を送れることを確認できる | 数値 PID だけへの `kill`、`proc_terminate_with_audittoken`（memory status により SIGKILL になり得る）、SIGKILL、自動再試行 |
 
 Linux の pidfd は、open 後に数値 PID が再利用されても参照先プロセスを固定します。macOS の audit token による signal は、XNU が pid と `p_idversion` を照合し、対象プロセスの参照を保持したまま signal するため、確認後に数値 PID だけが再利用されたプロセスへは送られません。`p_uniqueid` は世代をまたいだ同一性の確認に使い、`p_idversion` は exec による変化も検出します。
@@ -19,7 +19,7 @@ macOS で使う `PROC_PIDUNIQIDENTIFIERINFO` と audit token の語構成は公�
 
 1. endpoint key（address family、address、scope id、port、PID、開始識別値）。
 2. 所有者 UID。実行ユーザーの実効 UID と一致すること。
-3. プロセス開始識別値。Linux では `/proc/<pid>/stat` の start ticks、macOS では `p_uniqueid` / `p_idversion` と `proc_bsdinfo` の開始時刻。
+3. プロセス開始識別値。Linux では `/proc/<pid>/stat` の start ticks と `/proc/<pid>/auxv` の exec 時情報、macOS では `p_uniqueid` / `p_idversion` と `proc_bsdinfo` の開始時刻。
 4. 作業ディレクトリと、選択時に関連付けたプロジェクト境界。
 5. Linux では選択した待受 socket の inode。macOS では lsof が報告する endpoint と PID の組。
 6. 選択時刻と、選択した Ports 観測の世代。
@@ -34,7 +34,7 @@ macOS で使う `PROC_PIDUNIQIDENTIFIERINFO` と audit token の語構成は公�
 2. 選択した endpoint key が現在も存在し、同じ PID・開始識別値に属することを確認する。
 3. 所有者 UID が実行ユーザーの実効 UID と選択時の値の両方に一致することを確認する。
 4. cwd とプロジェクト境界が選択時と一致することを確認する。
-5. Linux: socket inode が一致し、`pidfd_open` 後に start ticks・cwd・socket inode をもう一度読み直して一致することを確認する。一致しなければ fd を閉じて停止しない。
+5. Linux: socket inode が一致し、`pidfd_open` 後に start ticks・cwd・socket inode・auxiliary vector をもう一度読み直して一致することを確認する。一致しなければ fd を閉じて停止しない。auxiliary vector が読めない環境では停止を提供しない。
 6. macOS: `p_uniqueid` / `p_idversion`・所有者・開始時刻・cwd・endpoint を読み直して一致することを確認する。`p_idversion` が変わった場合は、同一の生涯を持つプロセスであっても exec 後の別状態として停止しない。
 7. 対応 OS の固定手段で SIGTERM を一度だけ送る。固定手段を開けない、照合できない、signal が `ESRCH` / `EPERM` / unsupported を返した場合は追加操作をしない。
 
@@ -58,5 +58,6 @@ macOS で使う `PROC_PIDUNIQIDENTIFIERINFO` と audit token の語構成は公�
 
 * Linux `pidfd_open`: <https://man7.org/linux/man-pages/man2/pidfd_open.2.html>
 * Linux `pidfd_send_signal`: <https://man7.org/linux/man-pages/man2/pidfd_send_signal.2.html>
+* Linux `/proc/<pid>/auxv`: <https://man7.org/linux/man-pages/man5/proc_pid_auxv.5.html>
 * XNU `proc_info.c` の audit token signal と identity 照合: <https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c>
 * XNU `proc_info_private.h` の `proc_uniqidentifierinfo`: <https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h>
