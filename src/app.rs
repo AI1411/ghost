@@ -526,6 +526,12 @@ impl AppController {
                         })
                         .map(|listener| {
                             port_detail_lines(listener, &snapshot.artifacts, viewport_width).len()
+                                + usize::from(
+                                    snapshot
+                                        .missing_listener
+                                        .as_ref()
+                                        .is_some_and(|missing| listener_key(missing) == *key),
+                                )
                         })
                         .unwrap_or(1)
                 } else {
@@ -1113,6 +1119,31 @@ mod tests {
         };
 
         assert_eq!(app.current_port_keys().first(), Some(&listener_key(&low)));
+    }
+
+    #[test]
+    fn missing_port_detail_scroll_includes_the_missing_notice() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut original = listener(3000, Some("/repo/app"));
+        original.key.start_token = "original".to_string();
+        app.interaction.tab = AppTab::Ports;
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![original.clone()],
+            },
+            T0,
+        );
+        app.interaction.selection_key = Some(listener_key(&original));
+        app.interaction.detail_key = Some(listener_key(&original));
+        app.handle_ports_result(2, PortsOutcome::Success { listeners: vec![] }, T0);
+
+        let with_notice = app.detail_max_scroll(5, 10);
+        app.missing_listener = None;
+        let without_notice = app.detail_max_scroll(5, 10);
+
+        assert_eq!(with_notice, without_notice + 1);
     }
 
     #[test]
