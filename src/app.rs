@@ -298,13 +298,11 @@ impl AppController {
                     && self.interaction.detail_key.is_none()
                 {
                     let keys = self.current_storage_keys();
-                    let selected = self
-                        .interaction
-                        .selection_key
-                        .as_ref()
-                        .filter(|key| keys.contains(key))
-                        .cloned()
-                        .or_else(|| keys.first().cloned());
+                    let selected = match self.interaction.selection_key.as_ref() {
+                        Some(key) if keys.contains(key) => Some(key.clone()),
+                        Some(_) => None,
+                        None => keys.first().cloned(),
+                    };
                     let Some(selected) = selected else {
                         return Vec::new();
                     };
@@ -915,6 +913,22 @@ mod tests {
         assert_eq!(app.interaction.detail_key, None);
         assert_eq!(app.interaction.selection_key, Some(key));
         assert_eq!(app.interaction.scroll, 3);
+    }
+
+    #[test]
+    fn enter_does_not_replace_a_missing_selection_with_another_artifact() {
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact: artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0),
+        });
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.selection_key = Some("ffff".to_string());
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        assert_eq!(app.interaction.detail_key, None);
     }
 
     #[test]
