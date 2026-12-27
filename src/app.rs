@@ -9,6 +9,7 @@ use crate::{
     port_detail::port_detail_lines,
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
+    scope::ScanRoot,
     signals::{evaluate_artifact_signals, ArtifactSignals},
     storage_detail::storage_detail_lines,
     volume::VolumeUsage,
@@ -23,6 +24,8 @@ pub enum AppInput {
     StartSearch,
     ToggleFilterMode,
     CycleSort,
+    ShowDiagnostics,
+    ShowHelp,
     SearchChar(char),
     SearchBackspace,
     MoveUp,
@@ -93,6 +96,9 @@ pub struct InteractionState {
     pub storage_sort: StorageSort,
     pub port_sort: PortSort,
     pub filter_modal: bool,
+    pub diagnostics_open: bool,
+    pub help_open: bool,
+    pub overlay_scroll: usize,
     pub selection_key: Option<String>,
     pub scroll: usize,
     pub detail_key: Option<String>,
@@ -159,6 +165,7 @@ pub struct RenderSnapshot {
     pub volume: Option<VolumeUsage>,
     pub overview: OverviewModel,
     pub artifacts: Vec<ArtifactPresentation>,
+    pub scan_roots: Vec<ScanRoot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +186,7 @@ pub struct AppController {
     volume: Option<VolumeUsage>,
     missing_listener: Option<Listener>,
     interaction: InteractionState,
+    scan_roots: Vec<ScanRoot>,
     quitting: bool,
 }
 
@@ -191,6 +199,7 @@ impl AppController {
             volume: None,
             missing_listener: None,
             interaction: InteractionState::default(),
+            scan_roots: Vec::new(),
             quitting: false,
         }
     }
@@ -201,6 +210,14 @@ impl AppController {
 
     pub fn is_filter_modal(&self) -> bool {
         self.interaction.filter_modal
+    }
+
+    pub fn is_overlay_open(&self) -> bool {
+        self.interaction.diagnostics_open || self.interaction.help_open
+    }
+
+    pub fn set_scan_roots(&mut self, roots: Vec<ScanRoot>) {
+        self.scan_roots = roots;
     }
 
     pub fn startup(&mut self) -> Vec<AppAction> {
@@ -326,6 +343,18 @@ impl AppController {
                 }
                 Vec::new()
             }
+            AppInput::ShowDiagnostics => {
+                self.interaction.diagnostics_open = !self.interaction.diagnostics_open;
+                self.interaction.help_open = false;
+                self.interaction.overlay_scroll = 0;
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::ShowHelp => {
+                self.interaction.help_open = !self.interaction.help_open;
+                self.interaction.diagnostics_open = false;
+                self.interaction.overlay_scroll = 0;
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
             AppInput::ToggleFilterMode => {
                 if self.interaction.tab != AppTab::Storage || self.interaction.detail_key.is_some()
                 {
@@ -416,6 +445,15 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::MoveUp | AppInput::MoveDown => {
+                if self.is_overlay_open() {
+                    let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
+                    self.interaction.overlay_scroll = if input == AppInput::MoveDown {
+                        (self.interaction.overlay_scroll + 1).min(max_scroll)
+                    } else {
+                        self.interaction.overlay_scroll.saturating_sub(1)
+                    };
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if self.interaction.detail_key.is_some() {
                     let max_scroll = self.detail_max_scroll(viewport_height, viewport_width);
                     self.interaction.detail_scroll = if input == AppInput::MoveDown {
@@ -506,6 +544,16 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::PageUp | AppInput::PageDown => {
+                if self.is_overlay_open() {
+                    let page = detail_capacity(viewport_height);
+                    let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
+                    self.interaction.overlay_scroll = if input == AppInput::PageDown {
+                        (self.interaction.overlay_scroll + page).min(max_scroll)
+                    } else {
+                        self.interaction.overlay_scroll.saturating_sub(page)
+                    };
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if self.interaction.tab == AppTab::Overview {
                     return Vec::new();
                 }
@@ -666,6 +714,12 @@ impl AppController {
             AppInput::Escape => {
                 if self.interaction.filter_modal {
                     self.interaction.filter_modal = false;
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
+                if self.interaction.diagnostics_open || self.interaction.help_open {
+                    self.interaction.diagnostics_open = false;
+                    self.interaction.help_open = false;
+                    self.interaction.overlay_scroll = 0;
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
                 if self.interaction.search_editing {
@@ -841,6 +895,18 @@ impl AppController {
             }];
         }
         Vec::new()
+    }
+
+    fn overlay_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {
+        let snapshot = self.snapshot();
+        let line_count = if self.interaction.diagnostics_open {
+            crate::ui::diagnostic_text_lines(&snapshot, viewport_width).len()
+        } else if self.interaction.help_open {
+            crate::ui::help_text_lines().len()
+        } else {
+            0
+        };
+        line_count.saturating_sub(detail_capacity(viewport_height))
     }
 
     fn detail_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {
@@ -1119,6 +1185,7 @@ impl AppController {
             volume: self.volume.clone(),
             overview,
             artifacts,
+            scan_roots: self.scan_roots.clone(),
         }
     }
 }
@@ -2374,6 +2441,38 @@ mod tests {
                 vec![1000, 5000, 9000]
             );
         }
+    }
+
+    #[test]
+    fn overlay_scrolling_stops_at_the_end() {
+        let mut app = AppController::new();
+        app.handle_input(AppInput::ShowHelp, 0, 24, 80);
+        for _ in 0..100 {
+            app.handle_input(AppInput::MoveDown, 0, 24, 80);
+        }
+        let max_scroll = app.overlay_max_scroll(24, 80);
+        assert_eq!(app.interaction.overlay_scroll, max_scroll);
+    }
+
+    #[test]
+    fn diagnostics_and_help_close_back_to_the_previous_screen_state() {
+        let mut app = AppController::new();
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.selection_key = Some("selected".to_string());
+        app.interaction.scroll = 3;
+
+        app.handle_input(AppInput::ShowDiagnostics, 0, 24, 80);
+        assert!(app.interaction.diagnostics_open);
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert!(!app.interaction.diagnostics_open);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        assert_eq!(app.interaction.selection_key, Some("selected".to_string()));
+        assert_eq!(app.interaction.scroll, 3);
+
+        app.handle_input(AppInput::ShowHelp, 0, 24, 80);
+        assert!(app.interaction.help_open);
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert!(!app.interaction.help_open);
     }
 
     #[test]

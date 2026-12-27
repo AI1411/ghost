@@ -19,13 +19,14 @@ use crate::{
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
     },
-    domain::{ByteCount, Observation},
+    domain::{ByteCount, IssueCause, IssueDetail, IssueSubject, Observation},
     overview::category_name,
     port_detail::port_detail_lines,
     runtime::DiskScanStatus,
     storage_detail::storage_detail_lines,
     summary::format_byte_count,
 };
+use chrono::{DateTime, Utc};
 use std::{collections::HashSet, time::SystemTime};
 
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
@@ -75,11 +76,294 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
         AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
     }
+    if snapshot.interaction.diagnostics_open {
+        lines = diagnostic_text_lines(snapshot, width);
+    } else if snapshot.interaction.help_open {
+        lines = help_text_lines();
+    }
+    if snapshot.interaction.diagnostics_open || snapshot.interaction.help_open {
+        let visible = detail_capacity(height);
+        let max_scroll = lines.len().saturating_sub(visible);
+        lines = lines
+            .into_iter()
+            .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
+            .collect();
+    }
     frame.render_widget(
         Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
             .wrap(Wrap { trim: false }),
         frame.area(),
     );
+}
+
+fn absolute_time(time: SystemTime) -> String {
+    let datetime: DateTime<Utc> = time.into();
+    datetime.format("%Y-%m-%d %H:%M:%S UTC").to_string()
+}
+
+fn issue_cause_name(cause: &IssueCause) -> String {
+    match cause {
+        IssueCause::PermissionDenied => "permission denied".to_string(),
+        IssueCause::NotFound => "not found".to_string(),
+        IssueCause::Unsupported => "unsupported".to_string(),
+        IssueCause::InvalidData => "invalid data".to_string(),
+        IssueCause::Timeout => "timeout".to_string(),
+        IssueCause::Overflow => "overflow".to_string(),
+        IssueCause::Other(message) => format!("other: {}", sanitize_text(message)),
+    }
+}
+
+fn issue_subject_name(subject: &IssueSubject) -> String {
+    match subject {
+        IssueSubject::Path(path) => sanitize_path_bytes(path),
+        IssueSubject::Process(pid) => format!("pid {pid}"),
+        IssueSubject::System(name) => (*name).to_string(),
+    }
+}
+
+fn push_issue_lines(lines: &mut Vec<String>, issues: &[IssueDetail]) {
+    if issues.is_empty() {
+        lines.push("issues: none".to_string());
+    } else {
+        lines.push(format!("issues: {}", issues.len()));
+        for issue in issues {
+            lines.push(format!(
+                "  {:?} | {} | {} | {}",
+                issue.source,
+                issue_cause_name(&issue.cause),
+                issue_subject_name(&issue.subject),
+                sanitize_text(&issue.impact)
+            ));
+            lines.push(format!(
+                "    operation: {} | affected scope: {}",
+                sanitize_text(&issue.operation),
+                match issue.source {
+                    crate::domain::IssueSource::Scope => "scan root",
+                    crate::domain::IssueSource::Storage => "storage measurement",
+                    crate::domain::IssueSource::Ports => "listener inventory",
+                    crate::domain::IssueSource::Volume => "volume usage",
+                    crate::domain::IssueSource::Runtime => "runtime coordination",
+                }
+            ));
+        }
+    }
+}
+
+pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
+    let mut lines = vec![
+        "DIAGNOSTICS".to_string(),
+        String::new(),
+        "SCAN ROOTS".to_string(),
+    ];
+    if snapshot.scan_roots.is_empty() {
+        lines.push("  none confirmed".to_string());
+    } else {
+        for root in &snapshot.scan_roots {
+            lines.push(format!(
+                "  {} ({})",
+                sanitize_path_bytes(&root.path),
+                if root.explicit { "explicit" } else { "default" }
+            ));
+        }
+    }
+    lines.push(String::new());
+    lines.push("EXCLUSIONS".to_string());
+    lines.push("  symlinks, hidden directories below roots, .git managed data, trash, ~/Library, and mount boundaries are not followed".to_string());
+    lines.push(String::new());
+
+    lines.push("STORAGE ACQUISITION".to_string());
+    match &snapshot.disk {
+        DiskScanStatus::NotStarted => {
+            lines.push("  state: not started - press r to scan".to_string())
+        }
+        DiskScanStatus::InProgress => lines.push(format!(
+            "  state: measuring - {} targets, {} known; wait for completion or press q to quit",
+            snapshot.disk_target_count,
+            format_byte_count(snapshot.measured_bytes)
+        )),
+        DiskScanStatus::Success {
+            artifacts,
+            observed_at,
+        } => {
+            lines.push(format!(
+                "  state: complete at {}",
+                absolute_time(*observed_at)
+            ));
+            if artifacts.is_empty() {
+                lines.push("  detected artifacts: zero - check the scan roots above".to_string());
+            }
+        }
+        DiskScanStatus::Partial {
+            artifacts,
+            observed_at,
+            issues,
+        } => {
+            lines.push(format!(
+                "  state: partial at {} - {} artifacts are known, {} issues affect the result; press r to retry",
+                absolute_time(*observed_at),
+                artifacts.len(),
+                issues.len()
+            ));
+        }
+        DiskScanStatus::Failure {
+            observed_at,
+            issues,
+        } => {
+            lines.push(format!(
+                "  state: failed at {} - storage is unknown; press r to retry",
+                absolute_time(*observed_at)
+            ));
+            lines.push(format!("  failure reasons: {}", issues.len()));
+        }
+    }
+    let disk_issues = match &snapshot.disk {
+        DiskScanStatus::Partial { issues, .. } | DiskScanStatus::Failure { issues, .. } => {
+            issues.as_slice()
+        }
+        _ => &[],
+    };
+    push_issue_lines(&mut lines, disk_issues);
+    lines.push(String::new());
+
+    lines.push("LISTENER ACQUISITION".to_string());
+    match &snapshot.ports {
+        Observation::NotStarted => lines.push("  state: not started".to_string()),
+        Observation::InProgress => lines.push("  state: measuring".to_string()),
+        Observation::Success { value, observed_at } => lines.push(format!(
+            "  state: complete at {} - {} endpoints",
+            absolute_time(*observed_at),
+            value.len()
+        )),
+        Observation::Partial { value, observed_at, issues } => lines.push(format!(
+            "  state: partial at {} - {} endpoints known, {} issues; press r to retry",
+            absolute_time(*observed_at),
+            value.len(),
+            issues.len()
+        )),
+        Observation::Failure { observed_at, issues } => lines.push(format!(
+            "  state: failed at {} - listeners unknown; press r to retry ({} issues)",
+            absolute_time(*observed_at),
+            issues.len()
+        )),
+        Observation::Stale { value, last_success_at, failed_at, issues } => lines.push(format!(
+            "  state: stale - last success {}, refresh failed at {}; {} endpoints shown, press r to retry ({} issues)",
+            absolute_time(*last_success_at),
+            absolute_time(*failed_at),
+            value.len(),
+            issues.len()
+        )),
+    }
+    let port_issues = match &snapshot.ports {
+        Observation::Partial { issues, .. }
+        | Observation::Failure { issues, .. }
+        | Observation::Stale { issues, .. } => issues.as_slice(),
+        _ => &[],
+    };
+    push_issue_lines(&mut lines, port_issues);
+    lines.push(String::new());
+
+    lines.push("CURRENT RESULT".to_string());
+    let query = snapshot.interaction.active_search();
+    if !query.is_empty() {
+        let count = match snapshot.interaction.tab {
+            AppTab::Overview => overview_search_rows(snapshot).len(),
+            AppTab::Storage => snapshot
+                .artifacts
+                .iter()
+                .filter(|item| {
+                    artifact_passes_filters(
+                        item,
+                        &snapshot.interaction.storage_kind_filters,
+                        &snapshot.interaction.storage_state_filters,
+                    ) && artifact_matches_search(item, query)
+                })
+                .count(),
+            AppTab::Ports => snapshot
+                .ports
+                .value()
+                .map(|listeners| {
+                    listeners
+                        .iter()
+                        .filter(|listener| listener_matches_search(listener, query))
+                        .count()
+                })
+                .unwrap_or(0),
+        };
+        let storage_unavailable = matches!(snapshot.disk, DiskScanStatus::Failure { .. });
+        let ports_unavailable = snapshot.ports.value().is_none();
+        let unavailable = match snapshot.interaction.tab {
+            AppTab::Storage => storage_unavailable,
+            AppTab::Ports => ports_unavailable,
+            AppTab::Overview => storage_unavailable && ports_unavailable,
+        };
+        let incomplete = match snapshot.interaction.tab {
+            AppTab::Storage => !matches!(snapshot.disk, DiskScanStatus::Success { .. }),
+            AppTab::Ports => !matches!(snapshot.ports, Observation::Success { .. }),
+            AppTab::Overview => {
+                !matches!(snapshot.disk, DiskScanStatus::Success { .. })
+                    || !matches!(snapshot.ports, Observation::Success { .. })
+            }
+        };
+        if unavailable {
+            lines.push(format!(
+                "  search `{query}` cannot be evaluated because acquisition failed - press r to retry"
+            ));
+        } else if count == 0 && incomplete {
+            lines.push(format!(
+                "  search `{query}` has no matches in the currently known rows - acquisition is incomplete; press r to retry"
+            ));
+        } else if count == 0 {
+            lines.push(format!(
+                "  search `{query}` has no matching results - Esc clears it"
+            ));
+        } else if incomplete {
+            lines.push(format!(
+                "  search `{query}` matches {count} currently known rows - acquisition is incomplete"
+            ));
+        } else {
+            lines.push(format!("  search `{query}` matches {count} rows"));
+        }
+    } else {
+        lines.push("  no active search".to_string());
+    }
+    lines.push(String::new());
+    lines.push("Esc close - Up/Down scroll".to_string());
+    lines
+        .into_iter()
+        .flat_map(|line| wrap_cells(&line, width))
+        .collect()
+}
+
+pub fn help_text_lines() -> Vec<String> {
+    vec![
+        "HELP".to_string(),
+        String::new(),
+        "KEYS".to_string(),
+        "  q / Ctrl-C quit".to_string(),
+        "  Tab move between Overview, Storage, and Ports".to_string(),
+        "  Up/Down/PgUp/PgDn move selection or scroll details".to_string(),
+        "  Enter open detail or commit search".to_string(),
+        "  Esc close detail/help/diagnostics, clear search, or return".to_string(),
+        "  r rescan storage and listeners".to_string(),
+        "  / search; typing q or digits while editing enters text".to_string(),
+        "  f edit Storage kind/state filters".to_string(),
+        "  s cycle sorting in Storage or Ports".to_string(),
+        "  p jump from an artifact to its related listeners".to_string(),
+        "  i show scan scope, failures, times, and recovery guidance".to_string(),
+        "  ? show this help".to_string(),
+        String::new(),
+        "LABELS".to_string(),
+        "  LIVE    related to a currently listening process".to_string(),
+        "  OLD     latest modification is at least 60 days old".to_string(),
+        "  LARGE   measured size is at least 1 GiB".to_string(),
+        "  PARTIAL some size or timestamp data is missing".to_string(),
+        "  SHARED  hard-linked files are shared with another artifact".to_string(),
+        "  DETACHED listener process has no controlling terminal".to_string(),
+        "  STALE   latest listener refresh failed; older data is shown".to_string(),
+        String::new(),
+        "Partial or failed acquisition never turns unknown values into exact values. Press r to retry acquisition.".to_string(),
+        "Esc close".to_string(),
+    ]
 }
 
 fn overview_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
@@ -771,6 +1055,96 @@ mod tests {
     use super::*;
 
     #[test]
+    fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
+        use crate::{
+            app::AppController,
+            disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+            domain::{IssueCause, IssueDetail, IssueSource, IssueSubject},
+            ports_poll::PortsOutcome,
+            scope::ScanRoot,
+        };
+        use std::{path::PathBuf, time::UNIX_EPOCH};
+
+        let issue = |source: IssueSource, operation: &str, impact: &str| IssueDetail {
+            source,
+            operation: operation.to_string(),
+            subject: IssueSubject::Path(PathBuf::from("/denied/path")),
+            cause: IssueCause::PermissionDenied,
+            impact: impact.to_string(),
+        };
+        let mut app = AppController::new();
+        app.set_scan_roots(vec![ScanRoot {
+            path: PathBuf::from("/home/example"),
+            explicit: false,
+        }]);
+        app.startup();
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Partial {
+                issues: vec![issue(
+                    IssueSource::Storage,
+                    "measure",
+                    "size is a lower bound",
+                )],
+            },
+        });
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Failure {
+                issues: vec![issue(IssueSource::Ports, "lsof", "listeners are unknown")],
+            },
+            UNIX_EPOCH,
+        );
+        let mut snapshot = app.snapshot();
+        snapshot.interaction.tab = AppTab::Ports;
+        snapshot.interaction.search = "missing".to_string();
+
+        let lines = diagnostic_text_lines(&snapshot, 100);
+        let text = lines.join("\n");
+        assert!(text.contains("/home/example (default)"));
+        assert!(text.contains("state: partial at "));
+        assert!(text.contains("size is a lower bound"));
+        assert!(text.contains("affected scope: storage measurement"));
+        assert!(text.contains("state: failed"));
+        assert!(text.contains("listeners are unknown"));
+        assert!(text.contains("press r to retry"));
+        assert!(text.contains("search `missing` cannot be evaluated because acquisition failed"));
+    }
+
+    #[test]
+    fn zero_detection_is_distinguished_in_diagnostics() {
+        use crate::{
+            app::AppController,
+            disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+        };
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+
+        let text = diagnostic_text_lines(&app.snapshot(), 100).join("\n");
+        assert!(text.contains("state: complete"));
+        assert!(text.contains("detected artifacts: zero"));
+    }
+
+    #[test]
+    fn help_lists_keys_labels_and_unknown_guidance() {
+        let text = help_text_lines().join("\n");
+        for expected in [
+            "q / Ctrl-C quit",
+            "f edit Storage kind/state filters",
+            "s cycle sorting",
+            "LIVE    related to a currently listening process",
+            "PARTIAL some size or timestamp data is missing",
+            "STALE   latest listener refresh failed",
+            "unknown values into exact values",
+        ] {
+            assert!(text.contains(expected), "missing {expected}");
+        }
+    }
+    #[test]
     fn overview_share_uses_raw_exact_bytes_and_hides_unknowns() {
         let gib = 1024u64 * 1024 * 1024;
         let total = ByteCount::Exact((38.6 * gib as f64) as u64);
@@ -878,6 +1252,9 @@ mod tests {
                 storage_sort: crate::app::StorageSort::SizeDescending,
                 port_sort: crate::app::PortSort::PortAscending,
                 filter_modal: false,
+                diagnostics_open: false,
+                help_open: false,
+                overlay_scroll: 0,
                 selection_key: None,
                 scroll: 0,
                 detail_key: None,
@@ -899,6 +1276,7 @@ mod tests {
                 UNIX_EPOCH,
             ),
             artifacts: items,
+            scan_roots: Vec::new(),
         };
 
         let lines = storage_text_lines(&snapshot, 80, 24);
