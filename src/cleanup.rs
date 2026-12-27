@@ -55,6 +55,7 @@ pub enum CleanupHoldReason {
     ClassificationChanged,
     ClassificationUnknown,
     BoundaryChanged,
+    BoundaryMissing,
     BoundaryUnknown,
     PortsUnavailable,
     Live,
@@ -341,7 +342,7 @@ fn verify_cleanup_decision(
 
     let current_boundary = match find_project_boundary(&parent, mount_table) {
         BoundaryOutcome::Found(boundary) => Some(boundary),
-        BoundaryOutcome::NotFound(_) => None,
+        BoundaryOutcome::NotFound(_) => return hold(CleanupHoldReason::BoundaryMissing),
         BoundaryOutcome::Inconclusive(_) => return hold(CleanupHoldReason::BoundaryUnknown),
     };
     if current_boundary != selection.project_boundary {
@@ -771,6 +772,35 @@ mod tests {
             successful_ports(Vec::new(), first_time + std::time::Duration::from_secs(1));
         assert!(report.is_stale_for(&[selection], &refreshed, Some(&test_mount_table())));
     }
+
+    #[test]
+    fn verification_holds_a_candidate_without_a_project_boundary() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let project = root.join("project");
+        let artifact_path = project.join(".venv");
+        std::fs::create_dir_all(&artifact_path).unwrap();
+        std::fs::write(artifact_path.join("pyvenv.cfg"), "home = /usr/local\n").unwrap();
+        let artifact = Artifact {
+            path: artifact_path,
+            kind: ArtifactKind::Dependencies,
+            detection_reason: DetectionReason::VenvWithPyvenvCfg,
+            size: ByteCount::Exact(1),
+            latest_modified: Measurement::unknown(),
+            shared_files: false,
+            project_boundary: None,
+        };
+        let selection = capture_selection(&artifact, SystemTime::UNIX_EPOCH);
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+
+        let report = verify(&selection, &ports);
+
+        assert_eq!(
+            only_decision(&report),
+            &CleanupDecision::Hold(CleanupHoldReason::BoundaryMissing)
+        );
+    }
+
     fn successful_fresh_ports(
         _mount_table: Option<&MountTable>,
         observed_at: SystemTime,

@@ -475,6 +475,9 @@ fn cleanup_hold_reason(reason: &CleanupHoldReason) -> String {
         CleanupHoldReason::BoundaryChanged => {
             "The project boundary changed after selection".to_string()
         }
+        CleanupHoldReason::BoundaryMissing => {
+            "No project boundary was found for this item".to_string()
+        }
         CleanupHoldReason::BoundaryUnknown => {
             "The project boundary cannot be determined now".to_string()
         }
