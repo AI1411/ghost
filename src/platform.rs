@@ -15,7 +15,6 @@ pub struct MountEntry {
     pub mount_point: PathBuf,
     pub source: Vec<u8>,
     pub fs_type: String,
-    pub bind: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +127,6 @@ pub fn parse_linux_mountinfo(input: impl AsRef<[u8]>) -> MountTableReport {
         let mount_point = path_from_bytes(&decode_mount_field(fields[4]));
         entries.push(MountEntry {
             device: linux_device_id(fields[2]),
-            bind: root != Path::new("/"),
             root,
             mount_point,
             source: decode_mount_field(fields[separator + 2]),
@@ -170,7 +168,6 @@ pub fn parse_macos_mount_output(input: &str) -> MountTableReport {
             mount_point: PathBuf::from(mount_point),
             source: source.as_bytes().to_vec(),
             fs_type,
-            bind: false,
         });
     }
 
@@ -292,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn linux_mountinfo_detects_bind_and_regular_child_mounts() {
+    fn linux_mountinfo_detects_same_device_and_regular_child_mounts() {
         let report = parse_linux_mountinfo(
             "36 35 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n\
              40 36 8:1 /data /home/user/dev/bind rw,relatime - ext4 /dev/sda1 rw\n\
@@ -303,7 +300,6 @@ mod tests {
         let root = Path::new("/home/user/dev");
         let nested = report.table.nested_mounts(root);
         assert_eq!(nested.len(), 2);
-        assert!(nested[0].bind);
         let root_device = report
             .table
             .entries()
@@ -312,7 +308,6 @@ mod tests {
             .and_then(|entry| entry.device);
         assert_eq!(nested[0].device, root_device);
         assert_ne!(nested[1].device, nested[0].device);
-        assert!(!nested[1].bind);
         assert!(report
             .table
             .is_mount_point(Path::new("/home/user/dev/volume")));
