@@ -36,6 +36,12 @@ pub fn merge_candidates(inputs: impl IntoIterator<Item = CandidateInput>) -> Vec
         by_path
             .entry(key)
             .and_modify(|candidate| {
+                if (input.kind, &input.detection_reason)
+                    < (candidate.kind, &candidate.detection_reason)
+                {
+                    candidate.kind = input.kind;
+                    candidate.detection_reason = input.detection_reason.clone();
+                }
                 candidate.sources.insert(input.source);
             })
             .or_insert_with(|| MergedCandidate {
@@ -87,6 +93,26 @@ mod tests {
         assert_eq!(
             merged[0].sources,
             BTreeSet::from([CandidateSource::Scan, CandidateSource::ExplicitRoot])
+        );
+    }
+
+    #[test]
+    fn conflicting_duplicate_metadata_is_deterministic() {
+        let mut first = input("/home/a/node_modules", CandidateSource::Scan);
+        first.kind = ArtifactKind::BuildOutput;
+        first.detection_reason = DetectionReason::CargoTargetWithManifest;
+        let mut second = input("/home/a/node_modules", CandidateSource::KnownCache);
+        second.kind = ArtifactKind::Dependencies;
+        second.detection_reason = DetectionReason::NodeModulesWithPackageJson;
+
+        let forward = merge_candidates([first.clone(), second.clone()]);
+        let reverse = merge_candidates([second, first]);
+
+        assert_eq!(forward, reverse);
+        assert_eq!(forward[0].kind, ArtifactKind::Dependencies);
+        assert_eq!(
+            forward[0].detection_reason,
+            DetectionReason::NodeModulesWithPackageJson
         );
     }
 
