@@ -12,6 +12,7 @@ pub mod measure;
 pub mod platform;
 pub mod project;
 pub mod scope;
+pub mod signals;
 pub mod summary;
 pub mod tcp_table;
 pub mod terminal;
