@@ -44,6 +44,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
     let mut terminal = Terminal::new(backend)?;
     let mut app = AppController::new();
     app.set_scan_roots(plan.roots.clone());
+    app.set_mount_table(plan.mount_table.clone());
     let mut disk_worker = DiskScanSupervisor::new();
     let (ports_tx, ports_rx) = channel();
     let mut ports = PortScanSupervisor::new(plan.mount_table.clone());
@@ -253,6 +254,7 @@ fn map_input(
         return match code {
             KeyCode::Char('q') => AppInput::Quit,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
+            KeyCode::Char('c') => AppInput::OpenCleanupReview,
             KeyCode::Esc => AppInput::Escape,
             KeyCode::Char('r') => AppInput::Rescan,
             KeyCode::Char('i') => AppInput::ShowDiagnostics,
@@ -262,6 +264,8 @@ fn map_input(
             KeyCode::Char('3') => AppInput::OpenTab(crate::app::AppTab::Ports),
             KeyCode::Up => AppInput::MoveUp,
             KeyCode::Down => AppInput::MoveDown,
+            KeyCode::Left => AppInput::MoveLeft,
+            KeyCode::Right => AppInput::MoveRight,
             KeyCode::PageUp => AppInput::PageUp,
             KeyCode::PageDown => AppInput::PageDown,
             _ => AppInput::Other,
@@ -270,6 +274,7 @@ fn map_input(
     match code {
         KeyCode::Char('q') => AppInput::Quit,
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
+        KeyCode::Char('c') => AppInput::OpenCleanupReview,
         KeyCode::Char('r') => AppInput::Rescan,
         KeyCode::Char('p') => AppInput::JumpToPorts,
         KeyCode::Char('/') => AppInput::StartSearch,
@@ -285,6 +290,8 @@ fn map_input(
         KeyCode::Backspace => AppInput::SearchBackspace,
         KeyCode::Up => AppInput::MoveUp,
         KeyCode::Down => AppInput::MoveDown,
+        KeyCode::Left => AppInput::MoveLeft,
+        KeyCode::Right => AppInput::MoveRight,
         KeyCode::PageUp => AppInput::PageUp,
         KeyCode::PageDown => AppInput::PageDown,
         KeyCode::Enter => AppInput::Enter,
@@ -502,6 +509,37 @@ mod tests {
                 false
             ),
             AppInput::CycleSort
+        );
+    }
+    #[test]
+    fn cleanup_review_and_arrow_keys_are_commands_outside_search_editing() {
+        assert_eq!(
+            map_input(
+                KeyCode::Char('c'),
+                KeyModifiers::empty(),
+                false,
+                false,
+                false
+            ),
+            AppInput::OpenCleanupReview
+        );
+        assert_eq!(
+            map_input(
+                KeyCode::Char('c'),
+                KeyModifiers::CONTROL,
+                false,
+                false,
+                false
+            ),
+            AppInput::Quit
+        );
+        assert_eq!(
+            map_input(KeyCode::Left, KeyModifiers::empty(), false, false, false),
+            AppInput::MoveLeft
+        );
+        assert_eq!(
+            map_input(KeyCode::Right, KeyModifiers::empty(), false, false, false),
+            AppInput::MoveRight
         );
     }
 }
