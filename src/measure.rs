@@ -1,4 +1,10 @@
-use std::{collections::VecDeque, io, os::unix::fs::MetadataExt, path::Path, time::SystemTime};
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use crate::{
     domain::{
@@ -13,21 +19,51 @@ pub struct MeasureConfig {
     pub mount_table: Option<MountTable>,
 }
 
+#[derive(Debug, Default)]
+pub struct HardlinkRegistry {
+    seen: HashMap<(u64, u64), PathBuf>,
+}
+
+impl HardlinkRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn claim(&mut self, device: u64, inode: u64, path: PathBuf) -> bool {
+        self.seen.insert((device, inode), path).is_none()
+    }
+
+    pub fn contains(&self, device: u64, inode: u64) -> bool {
+        self.seen.contains_key(&(device, inode))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeMeasurement {
     pub size: ByteCount,
     pub latest_modified: Measurement<SystemTime>,
+    pub shared_files: bool,
     pub issues: Vec<IssueDetail>,
     pub excluded: Vec<ExcludedPath>,
 }
 
 pub fn measure_tree(root: &Path, config: &MeasureConfig) -> TreeMeasurement {
+    let mut hardlinks = HardlinkRegistry::new();
+    measure_tree_with_registry(root, config, &mut hardlinks)
+}
+
+pub fn measure_tree_with_registry(
+    root: &Path,
+    config: &MeasureConfig,
+    hardlinks: &mut HardlinkRegistry,
+) -> TreeMeasurement {
     let mut known_bytes = 0u64;
     let mut size_known = true;
     let mut time_known = true;
     let mut latest = None::<SystemTime>;
     let mut issues = Vec::new();
     let mut excluded = Vec::new();
+    let mut shared_files = false;
     let mut pending = VecDeque::from([(root.to_path_buf(), true)]);
 
     while let Some((path, is_root)) = pending.pop_front() {
@@ -71,8 +107,18 @@ pub fn measure_tree(root: &Path, config: &MeasureConfig) -> TreeMeasurement {
             continue;
         }
 
+        let count_entry = if metadata.is_file() && metadata.nlink() > 1 {
+            shared_files = true;
+            hardlinks.claim(metadata.dev(), metadata.ino(), path.clone())
+        } else {
+            true
+        };
+
         if metadata.is_dir() || metadata.is_file() {
-            known_bytes = add_blocks(known_bytes, &metadata, &path, &mut issues, &mut size_known);
+            if count_entry {
+                known_bytes =
+                    add_blocks(known_bytes, &metadata, &path, &mut issues, &mut size_known);
+            }
             match metadata.modified() {
                 Ok(modified) => latest = Some(latest.map_or(modified, |old| old.max(modified))),
                 Err(error) => {
@@ -132,6 +178,7 @@ pub fn measure_tree(root: &Path, config: &MeasureConfig) -> TreeMeasurement {
     TreeMeasurement {
         size,
         latest_modified,
+        shared_files,
         issues,
         excluded,
     }
@@ -262,6 +309,82 @@ mod tests {
 
         assert!(report.excluded.iter().any(|entry| entry.path == git));
         assert!(report.excluded.iter().any(|entry| entry.path == mount));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinks_are_counted_once_within_a_tree() {
+        let (_temp, root) = canonical_tempdir();
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::write(&first, "content").expect("file");
+        std::fs::hard_link(&first, &second).expect("hardlink");
+
+        let report = measure_tree(&root, &MeasureConfig::default());
+
+        assert_eq!(
+            report.size,
+            ByteCount::Exact(allocated(&root) + allocated(&first))
+        );
+        assert!(report.shared_files);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinks_are_counted_once_across_trees_in_scan_order() {
+        let (_temp, root) = canonical_tempdir();
+        let first_tree = root.join("a-target");
+        let second_tree = root.join("b-target");
+        std::fs::create_dir_all(&first_tree).expect("first tree");
+        std::fs::create_dir_all(&second_tree).expect("second tree");
+        let first = first_tree.join("shared");
+        let second = second_tree.join("shared");
+        std::fs::File::create(&first).expect("file");
+        std::fs::hard_link(&first, &second).expect("hardlink");
+        std::fs::write(&first, "content").expect("write shared content");
+        let mut registry = HardlinkRegistry::new();
+
+        let first_report =
+            measure_tree_with_registry(&first_tree, &MeasureConfig::default(), &mut registry);
+        let second_report =
+            measure_tree_with_registry(&second_tree, &MeasureConfig::default(), &mut registry);
+
+        assert_eq!(
+            first_report.size,
+            ByteCount::Exact(allocated(&first_tree) + allocated(&first))
+        );
+        assert_eq!(
+            second_report.size,
+            ByteCount::Exact(allocated(&second_tree))
+        );
+        assert!(first_report.shared_files);
+        assert!(second_report.shared_files);
+        assert_eq!(
+            first_report.latest_modified.value,
+            second_report.latest_modified.value
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn same_inode_on_another_device_does_not_deduplicate() {
+        let (_temp, root) = canonical_tempdir();
+        let file = root.join("file");
+        std::fs::write(&file, "content").expect("file");
+        let metadata = std::fs::symlink_metadata(&file).expect("metadata");
+        let mut registry = HardlinkRegistry::new();
+        registry.claim(
+            metadata.dev() + 1,
+            metadata.ino(),
+            PathBuf::from("/synthetic"),
+        );
+
+        let report = measure_tree_with_registry(&root, &MeasureConfig::default(), &mut registry);
+
+        assert_eq!(
+            report.size,
+            ByteCount::Exact(allocated(&root) + allocated(&file))
+        );
     }
 
     #[cfg(unix)]
