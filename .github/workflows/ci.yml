@@ -34,5 +34,8 @@ jobs:
       - name: Build
         run: cargo build --locked
 
+      - name: Audit read-only pseudo-terminal behavior
+        run: python3 scripts/verify_readonly_pty.py
+
       - name: Test
         run: cargo test --locked
