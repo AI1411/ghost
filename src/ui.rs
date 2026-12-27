@@ -340,7 +340,7 @@ pub fn help_text_lines() -> Vec<String> {
         String::new(),
         "KEYS".to_string(),
         "  q / Ctrl-C quit".to_string(),
-        "  Tab move between Overview, Storage, and Ports".to_string(),
+        "  Tab or 1/2/3 move between Overview, Storage, and Ports".to_string(),
         "  Up/Down/PgUp/PgDn move selection or scroll details".to_string(),
         "  Enter open detail or commit search".to_string(),
         "  Esc close detail/help/diagnostics, clear search, or return".to_string(),
