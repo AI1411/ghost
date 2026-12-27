@@ -37,5 +37,11 @@ jobs:
       - name: Audit read-only pseudo-terminal behavior
         run: python3 scripts/verify_readonly_pty.py
 
+      - name: Build optimized binary
+        run: cargo build --release --locked
+
+      - name: Measure large-scan responsiveness
+        run: python3 scripts/benchmark_large_scan.py --output target/q05-large-scan-report.json
+
       - name: Test
         run: cargo test --locked
