@@ -506,12 +506,14 @@ impl AppController {
     }
 
     fn current_port_keys(&self) -> Vec<String> {
-        let mut keys = self
+        let mut listeners = self
             .runtime
             .ports
             .value()
-            .map(|listeners| listeners.iter().map(listener_key).collect::<Vec<_>>())
+            .map(|listeners| listeners.to_vec())
             .unwrap_or_default();
+        listeners.sort_by(|left, right| left.key.cmp(&right.key));
+        let mut keys = listeners.iter().map(listener_key).collect::<Vec<_>>();
         if let Some(missing) = &self.missing_listener {
             keys.push(listener_key(missing));
         }
@@ -1058,6 +1060,23 @@ mod tests {
             app.snapshot().missing_listener.as_ref().map(listener_key),
             Some(listener_key(&original))
         );
+    }
+
+    #[test]
+    fn port_selection_keys_follow_display_order() {
+        let mut app = AppController::new();
+        let mut high = listener(4000, None);
+        high.key.pid = 2;
+        high.key.start_token = "high".to_string();
+        let mut low = listener(3000, None);
+        low.key.pid = 1;
+        low.key.start_token = "low".to_string();
+        app.runtime.ports = Observation::Success {
+            value: vec![high, low.clone()],
+            observed_at: T0,
+        };
+
+        assert_eq!(app.current_port_keys().first(), Some(&listener_key(&low)));
     }
 
     #[test]
