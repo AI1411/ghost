@@ -21,6 +21,8 @@ pub enum AppInput {
     NextTab,
     JumpToPorts,
     StartSearch,
+    ToggleFilterMode,
+    CycleSort,
     SearchChar(char),
     SearchBackspace,
     MoveUp,
@@ -55,6 +57,30 @@ impl AppTab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StorageStateFilter {
+    Live,
+    Old,
+    Large,
+    Partial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StorageSort {
+    #[default]
+    SizeDescending,
+    Oldest,
+    Path,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PortSort {
+    #[default]
+    PortAscending,
+    UptimeDescending,
+    PidAscending,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InteractionState {
     pub tab: AppTab,
@@ -62,7 +88,11 @@ pub struct InteractionState {
     pub search_edit: String,
     pub search_editing: bool,
     pub selected_category: Option<ArtifactKind>,
-    pub storage_kind_filter: Option<ArtifactKind>,
+    pub storage_kind_filters: Vec<ArtifactKind>,
+    pub storage_state_filters: Vec<StorageStateFilter>,
+    pub storage_sort: StorageSort,
+    pub port_sort: PortSort,
+    pub filter_modal: bool,
     pub selection_key: Option<String>,
     pub scroll: usize,
     pub detail_key: Option<String>,
@@ -76,7 +106,8 @@ pub struct PortsReturnState {
     pub tab: AppTab,
     pub search: String,
     pub selected_category: Option<ArtifactKind>,
-    pub storage_kind_filter: Option<ArtifactKind>,
+    pub storage_kind_filters: Vec<ArtifactKind>,
+    pub storage_state_filters: Vec<StorageStateFilter>,
     pub selection_key: Option<String>,
     pub scroll: usize,
     pub detail_key: Option<String>,
@@ -168,6 +199,10 @@ impl AppController {
         self.interaction.search_editing
     }
 
+    pub fn is_filter_modal(&self) -> bool {
+        self.interaction.filter_modal
+    }
+
     pub fn startup(&mut self) -> Vec<AppAction> {
         let effects = reduce(&mut self.runtime, RuntimeEvent::Start);
         self.ports_scheduler.scan_started(0);
@@ -230,7 +265,9 @@ impl AppController {
             AppInput::NextTab => {
                 self.interaction.tab = self.interaction.tab.next();
                 self.interaction.selected_category = None;
-                self.interaction.storage_kind_filter = None;
+                self.interaction.storage_kind_filters.clear();
+                self.interaction.storage_state_filters.clear();
+                self.interaction.filter_modal = false;
                 self.interaction.selection_key = None;
                 self.interaction.scroll = 0;
                 self.interaction.detail_key = None;
@@ -258,7 +295,8 @@ impl AppController {
                             tab: self.interaction.tab,
                             search: self.interaction.search.clone(),
                             selected_category: self.interaction.selected_category,
-                            storage_kind_filter: self.interaction.storage_kind_filter,
+                            storage_kind_filters: self.interaction.storage_kind_filters.clone(),
+                            storage_state_filters: self.interaction.storage_state_filters.clone(),
                             selection_key: self.interaction.selection_key.clone(),
                             scroll: self.interaction.scroll,
                             detail_key: self.interaction.detail_key.clone(),
@@ -288,7 +326,80 @@ impl AppController {
                 }
                 Vec::new()
             }
+            AppInput::ToggleFilterMode => {
+                if self.interaction.tab != AppTab::Storage {
+                    return Vec::new();
+                }
+                self.interaction.filter_modal = !self.interaction.filter_modal;
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::CycleSort => {
+                match self.interaction.tab {
+                    AppTab::Storage => {
+                        self.interaction.storage_sort = match self.interaction.storage_sort {
+                            StorageSort::SizeDescending => StorageSort::Oldest,
+                            StorageSort::Oldest => StorageSort::Path,
+                            StorageSort::Path => StorageSort::SizeDescending,
+                        };
+                        let keys = self.current_storage_keys();
+                        if let Some(selected) = self.interaction.selection_key.as_ref() {
+                            if let Some(index) = keys.iter().position(|key| key == selected) {
+                                self.interaction.scroll = index;
+                            }
+                        }
+                    }
+                    AppTab::Ports => {
+                        self.interaction.port_sort = match self.interaction.port_sort {
+                            PortSort::PortAscending => PortSort::UptimeDescending,
+                            PortSort::UptimeDescending => PortSort::PidAscending,
+                            PortSort::PidAscending => PortSort::PortAscending,
+                        };
+                        let keys = self.current_port_keys();
+                        if let Some(selected) = self.interaction.selection_key.as_ref() {
+                            if let Some(index) = keys.iter().position(|key| key == selected) {
+                                self.interaction.scroll = index;
+                            }
+                        }
+                    }
+                    AppTab::Overview => return Vec::new(),
+                }
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
             AppInput::SearchChar(character) => {
+                if self.interaction.filter_modal {
+                    match character {
+                        '1' => toggle_filter_value(
+                            &mut self.interaction.storage_kind_filters,
+                            ArtifactKind::Dependencies,
+                        ),
+                        '2' => toggle_filter_value(
+                            &mut self.interaction.storage_kind_filters,
+                            ArtifactKind::BuildOutput,
+                        ),
+                        '3' => toggle_filter_value(
+                            &mut self.interaction.storage_kind_filters,
+                            ArtifactKind::ToolCache,
+                        ),
+                        '4' => toggle_filter_value(
+                            &mut self.interaction.storage_state_filters,
+                            StorageStateFilter::Live,
+                        ),
+                        '5' => toggle_filter_value(
+                            &mut self.interaction.storage_state_filters,
+                            StorageStateFilter::Old,
+                        ),
+                        '6' => toggle_filter_value(
+                            &mut self.interaction.storage_state_filters,
+                            StorageStateFilter::Large,
+                        ),
+                        '7' => toggle_filter_value(
+                            &mut self.interaction.storage_state_filters,
+                            StorageStateFilter::Partial,
+                        ),
+                        _ => {}
+                    }
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if !self.interaction.search_editing {
                     return Vec::new();
                 }
@@ -453,6 +564,10 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Enter => {
+                if self.interaction.filter_modal {
+                    self.interaction.filter_modal = false;
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if self.interaction.search_editing {
                     self.interaction.search = self.interaction.search_edit.clone();
                     self.interaction.search_editing = false;
@@ -478,7 +593,8 @@ impl AppController {
                             tab: self.interaction.tab,
                             search: self.interaction.search.clone(),
                             selected_category: self.interaction.selected_category,
-                            storage_kind_filter: self.interaction.storage_kind_filter,
+                            storage_kind_filters: self.interaction.storage_kind_filters.clone(),
+                            storage_state_filters: self.interaction.storage_state_filters.clone(),
                             selection_key: self.interaction.selection_key.clone(),
                             scroll: self.interaction.scroll,
                             detail_key: self.interaction.detail_key.clone(),
@@ -487,7 +603,9 @@ impl AppController {
                         match selected {
                             OverviewSearchRow::Artifact(key) => {
                                 self.interaction.tab = AppTab::Storage;
-                                self.interaction.storage_kind_filter = None;
+                                self.interaction.storage_kind_filters.clear();
+                                self.interaction.storage_state_filters.clear();
+                                self.interaction.filter_modal = false;
                                 self.interaction.selection_key = Some(key.clone());
                                 self.interaction.detail_key = Some(key.clone());
                             }
@@ -504,7 +622,7 @@ impl AppController {
                     }
                     let selected = snapshot.overview.selected_category;
                     self.interaction.tab = AppTab::Storage;
-                    self.interaction.storage_kind_filter = Some(selected);
+                    self.interaction.storage_kind_filters = vec![selected];
                     self.interaction.selection_key = None;
                     self.interaction.scroll = 0;
                     self.interaction.detail_key = None;
@@ -544,6 +662,10 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Escape => {
+                if self.interaction.filter_modal {
+                    self.interaction.filter_modal = false;
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if self.interaction.search_editing {
                     self.interaction.search_editing = false;
                     self.interaction.search_edit.clear();
@@ -566,7 +688,8 @@ impl AppController {
                         self.interaction.tab = return_state.tab;
                         self.interaction.search = return_state.search;
                         self.interaction.selected_category = return_state.selected_category;
-                        self.interaction.storage_kind_filter = return_state.storage_kind_filter;
+                        self.interaction.storage_kind_filters = return_state.storage_kind_filters;
+                        self.interaction.storage_state_filters = return_state.storage_state_filters;
                         self.interaction.selection_key = return_state.selection_key;
                         self.interaction.scroll = return_state.scroll;
                         self.interaction.detail_key = return_state.detail_key;
@@ -786,10 +909,11 @@ impl AppController {
                     .artifacts
                     .iter()
                     .filter(|item| {
-                        self.interaction
-                            .storage_kind_filter
-                            .is_none_or(|kind| item.artifact.kind == kind)
-                            && artifact_matches_search(item, self.interaction.active_search())
+                        artifact_passes_filters(
+                            item,
+                            &self.interaction.storage_kind_filters,
+                            &self.interaction.storage_state_filters,
+                        ) && artifact_matches_search(item, self.interaction.active_search())
                     })
                     .collect::<Vec<_>>();
                 let selected_key = self
@@ -832,7 +956,7 @@ impl AppController {
             .value()
             .map(|listeners| listeners.to_vec())
             .unwrap_or_default();
-        listeners.sort_by(|left, right| left.key.cmp(&right.key));
+        sort_listeners(&mut listeners, self.interaction.port_sort);
         let mut keys = listeners
             .iter()
             .filter(|listener| {
@@ -855,10 +979,11 @@ impl AppController {
             .artifacts
             .iter()
             .filter(|item| {
-                self.interaction
-                    .storage_kind_filter
-                    .is_none_or(|kind| item.artifact.kind == kind)
-                    && artifact_matches_search(item, self.interaction.active_search())
+                artifact_passes_filters(
+                    item,
+                    &self.interaction.storage_kind_filters,
+                    &self.interaction.storage_state_filters,
+                ) && artifact_matches_search(item, self.interaction.active_search())
             })
             .map(|item| artifact_key(&item.artifact.path))
             .collect()
@@ -924,20 +1049,40 @@ impl AppController {
                 }
             })
             .collect();
-        presentations.sort_by(|left, right| {
-            right
-                .artifact
-                .size
-                .lower_bound()
-                .cmp(&left.artifact.size.lower_bound())
-                .then_with(|| {
+        if !matches!(
+            self.runtime.disk.status,
+            crate::runtime::DiskScanStatus::InProgress
+        ) {
+            presentations.sort_by(|left, right| {
+                let path_order = || {
                     left.artifact
                         .path
                         .as_os_str()
                         .as_encoded_bytes()
                         .cmp(right.artifact.path.as_os_str().as_encoded_bytes())
-                })
-        });
+                };
+                match self.interaction.storage_sort {
+                    StorageSort::SizeDescending => right
+                        .artifact
+                        .size
+                        .lower_bound()
+                        .cmp(&left.artifact.size.lower_bound())
+                        .then_with(path_order),
+                    StorageSort::Oldest => match (
+                        left.artifact.latest_modified.value,
+                        right.artifact.latest_modified.value,
+                    ) {
+                        (Some(left_time), Some(right_time)) => {
+                            left_time.cmp(&right_time).then_with(path_order)
+                        }
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => path_order(),
+                    },
+                    StorageSort::Path => path_order(),
+                }
+            });
+        }
         let artifacts = presentations;
 
         RenderSnapshot {
@@ -969,6 +1114,50 @@ fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<
     }
 }
 
+fn toggle_filter_value<T: PartialEq + Ord>(values: &mut Vec<T>, value: T) {
+    if let Some(index) = values.iter().position(|item| *item == value) {
+        values.remove(index);
+    } else {
+        values.push(value);
+        values.sort();
+    }
+}
+
+pub fn artifact_passes_filters(
+    item: &ArtifactPresentation,
+    kinds: &[ArtifactKind],
+    states: &[StorageStateFilter],
+) -> bool {
+    let kind_matches = kinds.is_empty() || kinds.contains(&item.artifact.kind);
+    let state_matches = states.is_empty()
+        || states.iter().any(|state| match state {
+            StorageStateFilter::Live => item.live,
+            StorageStateFilter::Old => item.signals.old.is_some(),
+            StorageStateFilter::Large => item.signals.large.is_some(),
+            StorageStateFilter::Partial => item.size_partial || item.time_partial,
+        });
+    kind_matches && state_matches
+}
+
+pub fn sort_listeners(listeners: &mut [Listener], sort: PortSort) {
+    listeners.sort_by(|left, right| match sort {
+        PortSort::PortAscending => left.key.cmp(&right.key),
+        PortSort::UptimeDescending => match (left.started_at.value, right.started_at.value) {
+            (Some(left_time), Some(right_time)) => left_time
+                .cmp(&right_time)
+                .then_with(|| left.key.cmp(&right.key)),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => left.key.cmp(&right.key),
+        },
+        PortSort::PidAscending => left
+            .key
+            .pid
+            .cmp(&right.key.pid)
+            .then_with(|| left.key.cmp(&right.key)),
+    });
+}
+
 pub fn overview_search_rows(snapshot: &RenderSnapshot) -> Vec<OverviewSearchRow> {
     let query = snapshot.interaction.active_search();
     if query.is_empty() {
@@ -985,7 +1174,7 @@ pub fn overview_search_rows(snapshot: &RenderSnapshot) -> Vec<OverviewSearchRow>
         .value()
         .map(|listeners| listeners.to_vec())
         .unwrap_or_default();
-    listeners.sort_by(|left, right| left.key.cmp(&right.key));
+    sort_listeners(&mut listeners, snapshot.interaction.port_sort);
     rows.extend(
         listeners
             .iter()
@@ -1282,8 +1471,8 @@ mod tests {
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert_eq!(app.interaction.tab, AppTab::Storage);
         assert_eq!(
-            app.interaction.storage_kind_filter,
-            Some(ArtifactKind::BuildOutput)
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::BuildOutput]
         );
     }
 
@@ -1334,8 +1523,8 @@ mod tests {
         }
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert_eq!(
-            app.interaction.storage_kind_filter,
-            Some(ArtifactKind::BuildOutput)
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::BuildOutput]
         );
 
         app.handle_input(AppInput::MoveUp, 0, 24, 80);
@@ -1565,7 +1754,7 @@ mod tests {
         other.key.pid = 2;
         other.key.start_token = "other".to_string();
         let mut app = app_with_related_artifact(vec![related.clone(), other]);
-        app.interaction.storage_kind_filter = Some(ArtifactKind::Dependencies);
+        app.interaction.storage_kind_filters = vec![ArtifactKind::Dependencies];
         app.interaction.scroll = 2;
         app.interaction.search = "node_modules".to_string();
 
@@ -1584,8 +1773,8 @@ mod tests {
             Some(artifact_key(std::path::Path::new("/repo/app/node_modules")))
         );
         assert_eq!(
-            app.interaction.storage_kind_filter,
-            Some(ArtifactKind::Dependencies)
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::Dependencies]
         );
         assert_eq!(app.interaction.scroll, 2);
         assert_eq!(app.interaction.search, "node_modules");
@@ -1887,6 +2076,200 @@ mod tests {
         app.handle_input(AppInput::Enter, 0, 24, 80);
 
         assert_eq!(app.interaction.detail_key, None);
+    }
+
+    fn add_artifacts_and_complete(app: &mut AppController, artifacts: Vec<Artifact>) {
+        for artifact in artifacts {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+    }
+
+    fn sorted_paths(app: &AppController) -> Vec<String> {
+        app.snapshot()
+            .artifacts
+            .iter()
+            .map(|item| item.artifact.path.display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn measuring_appends_rows_and_completion_sorts_ties_and_missing_values_last() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut first = artifact("/repo/z", None, ByteCount::Exact(10), 100);
+        first.kind = ArtifactKind::BuildOutput;
+        let mut second = artifact("/repo/a", None, ByteCount::Exact(10), 50);
+        second.kind = ArtifactKind::BuildOutput;
+        let mut third = artifact("/repo/m", None, ByteCount::Unknown, 10);
+        third.kind = ArtifactKind::BuildOutput;
+        third.latest_modified = Measurement::unknown();
+        for artifact in [first.clone(), second.clone(), third.clone()] {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+
+        assert_eq!(sorted_paths(&app), vec!["/repo/z", "/repo/a", "/repo/m"]);
+        let selected = artifact_key(&first.path);
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.selection_key = Some(selected.clone());
+
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+
+        assert_eq!(sorted_paths(&app), vec!["/repo/a", "/repo/z", "/repo/m"]);
+        assert_eq!(app.interaction.selection_key, Some(selected));
+
+        app.handle_input(AppInput::CycleSort, 0, 24, 80);
+        assert_eq!(app.interaction.storage_sort, StorageSort::Oldest);
+        assert_eq!(sorted_paths(&app), vec!["/repo/z", "/repo/a", "/repo/m"]);
+
+        app.handle_input(AppInput::CycleSort, 0, 24, 80);
+        assert_eq!(app.interaction.storage_sort, StorageSort::Path);
+        assert_eq!(sorted_paths(&app), vec!["/repo/a", "/repo/m", "/repo/z"]);
+    }
+
+    #[test]
+    fn storage_filters_or_within_a_group_and_and_across_groups_and_search() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut large_dependency = artifact(
+            "/repo/app/node_modules",
+            None,
+            ByteCount::Exact(LARGE_THRESHOLD_BYTES),
+            0,
+        );
+        large_dependency.kind = ArtifactKind::Dependencies;
+        let mut old_build = artifact(
+            "/repo/app/target",
+            None,
+            ByteCount::Exact(10),
+            OLD_THRESHOLD_SECONDS,
+        );
+        old_build.kind = ArtifactKind::BuildOutput;
+        let mut plain_cache = artifact("/repo/cache", None, ByteCount::Exact(10), 0);
+        plain_cache.kind = ArtifactKind::ToolCache;
+        add_artifacts_and_complete(
+            &mut app,
+            vec![
+                large_dependency.clone(),
+                old_build.clone(),
+                plain_cache.clone(),
+            ],
+        );
+        app.interaction.tab = AppTab::Storage;
+
+        app.interaction.storage_kind_filters =
+            vec![ArtifactKind::Dependencies, ArtifactKind::BuildOutput];
+        assert_eq!(
+            app.current_storage_keys(),
+            vec![
+                artifact_key(&large_dependency.path),
+                artifact_key(&old_build.path)
+            ]
+        );
+
+        app.interaction.storage_state_filters = vec![StorageStateFilter::Large];
+        assert_eq!(
+            app.current_storage_keys(),
+            vec![artifact_key(&large_dependency.path)]
+        );
+
+        app.interaction.storage_state_filters =
+            vec![StorageStateFilter::Large, StorageStateFilter::Old];
+        assert_eq!(
+            app.current_storage_keys(),
+            vec![
+                artifact_key(&large_dependency.path),
+                artifact_key(&old_build.path)
+            ]
+        );
+
+        app.interaction.search = "target".to_string();
+        assert_eq!(
+            app.current_storage_keys(),
+            vec![artifact_key(&old_build.path)]
+        );
+    }
+
+    #[test]
+    fn filter_modal_toggles_multiple_conditions_without_losing_selection_key() {
+        let mut app = AppController::new();
+        app.startup();
+        let first = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        let mut second = artifact("/repo/app/target", None, ByteCount::Exact(200), 0);
+        second.kind = ArtifactKind::BuildOutput;
+        add_artifacts_and_complete(&mut app, vec![first.clone(), second]);
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.selection_key = Some(artifact_key(&first.path));
+
+        app.handle_input(AppInput::ToggleFilterMode, 0, 24, 80);
+        assert!(app.interaction.filter_modal);
+        app.handle_input(AppInput::SearchChar('1'), 0, 24, 80);
+        assert_eq!(
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::Dependencies]
+        );
+        assert_eq!(
+            app.interaction.selection_key,
+            Some(artifact_key(&first.path))
+        );
+        app.handle_input(AppInput::SearchChar('1'), 0, 24, 80);
+        assert!(app.interaction.storage_kind_filters.is_empty());
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert!(!app.interaction.filter_modal);
+    }
+
+    #[test]
+    fn port_sorts_are_deterministic_and_keep_missing_values_last() {
+        let mut newest = listener(9000, None);
+        newest.key.pid = 3;
+        newest.key.start_token = "c".to_string();
+        newest.started_at = Measurement::complete(T0 + Duration::from_secs(100));
+        let mut oldest = listener(1000, None);
+        oldest.key.pid = 2;
+        oldest.key.start_token = "b".to_string();
+        oldest.started_at = Measurement::complete(T0);
+        let mut unknown = listener(5000, None);
+        unknown.key.pid = 1;
+        unknown.key.start_token = "a".to_string();
+        unknown.started_at = Measurement::unknown();
+
+        for input in [
+            vec![newest.clone(), unknown.clone(), oldest.clone()],
+            vec![oldest.clone(), newest.clone(), unknown.clone()],
+        ] {
+            let mut uptime = input.clone();
+            sort_listeners(&mut uptime, PortSort::UptimeDescending);
+            assert_eq!(
+                uptime.iter().map(|item| item.key.port).collect::<Vec<_>>(),
+                vec![1000, 9000, 5000]
+            );
+
+            let mut pid = input.clone();
+            sort_listeners(&mut pid, PortSort::PidAscending);
+            assert_eq!(
+                pid.iter().map(|item| item.key.pid).collect::<Vec<_>>(),
+                vec![1, 2, 3]
+            );
+
+            let mut port = input;
+            sort_listeners(&mut port, PortSort::PortAscending);
+            assert_eq!(
+                port.iter().map(|item| item.key.port).collect::<Vec<_>>(),
+                vec![1000, 5000, 9000]
+            );
+        }
     }
 
     #[test]

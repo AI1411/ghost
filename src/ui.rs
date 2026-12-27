@@ -11,9 +11,9 @@ use ratatui::{
 
 use crate::{
     app::{
-        artifact_key, artifact_matches_search, detail_capacity, list_capacity, listener_key,
-        listener_matches_search, overview_search_rows, storage_list_capacity, AppTab,
-        OverviewSearchRow, RenderSnapshot,
+        artifact_key, artifact_matches_search, artifact_passes_filters, detail_capacity,
+        list_capacity, listener_key, listener_matches_search, overview_search_rows, sort_listeners,
+        storage_list_capacity, AppTab, OverviewSearchRow, RenderSnapshot,
     },
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
@@ -263,20 +263,43 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
     if snapshot.interaction.detail_key.is_some() {
         return storage_detail_view_lines(snapshot, width, height);
     }
-    let filter = snapshot
-        .interaction
-        .storage_kind_filter
-        .map(category_name)
-        .unwrap_or("all");
+    let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
+        "all".to_string()
+    } else {
+        snapshot
+            .interaction
+            .storage_kind_filters
+            .iter()
+            .map(|kind| category_name(*kind))
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let state_filter = if snapshot.interaction.storage_state_filters.is_empty() {
+        "all".to_string()
+    } else {
+        snapshot
+            .interaction
+            .storage_state_filters
+            .iter()
+            .map(|state| match state {
+                crate::app::StorageStateFilter::Live => "LIVE",
+                crate::app::StorageStateFilter::Old => "OLD",
+                crate::app::StorageStateFilter::Large => "LARGE",
+                crate::app::StorageStateFilter::Partial => "PARTIAL",
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let filter = format!("{kind_filter}/{state_filter}");
     let filtered = snapshot
         .artifacts
         .iter()
         .filter(|item| {
-            snapshot
-                .interaction
-                .storage_kind_filter
-                .is_none_or(|kind| item.artifact.kind == kind)
-                && artifact_matches_search(item, snapshot.interaction.active_search())
+            artifact_passes_filters(
+                item,
+                &snapshot.interaction.storage_kind_filters,
+                &snapshot.interaction.storage_state_filters,
+            ) && artifact_matches_search(item, snapshot.interaction.active_search())
         })
         .collect::<Vec<_>>();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
@@ -302,6 +325,40 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         let remaining = filtered.len().saturating_sub(scroll + capacity);
         if remaining > 0 {
             lines.push(format!("... {remaining} more (PageDown)"));
+        }
+        lines.push(format!(
+            "sort: {} - f filter - s sort",
+            match snapshot.interaction.storage_sort {
+                crate::app::StorageSort::SizeDescending => "size desc",
+                crate::app::StorageSort::Oldest => "oldest",
+                crate::app::StorageSort::Path => "path",
+            }
+        ));
+        if snapshot.interaction.filter_modal {
+            let mark_kind = |kind| {
+                if snapshot.interaction.storage_kind_filters.contains(&kind) {
+                    "[x]"
+                } else {
+                    "[ ]"
+                }
+            };
+            let mark_state = |state| {
+                if snapshot.interaction.storage_state_filters.contains(&state) {
+                    "[x]"
+                } else {
+                    "[ ]"
+                }
+            };
+            lines.push(format!(
+                "FILTER 1{} dep 2{} build 3{} cache | 4{} live 5{} old 6{} large 7{} partial | Enter close",
+                mark_kind(crate::domain::ArtifactKind::Dependencies),
+                mark_kind(crate::domain::ArtifactKind::BuildOutput),
+                mark_kind(crate::domain::ArtifactKind::ToolCache),
+                mark_state(crate::app::StorageStateFilter::Live),
+                mark_state(crate::app::StorageStateFilter::Old),
+                mark_state(crate::app::StorageStateFilter::Large),
+                mark_state(crate::app::StorageStateFilter::Partial),
+            ));
         }
         lines.push(String::new());
         if selection_missing {
@@ -562,7 +619,7 @@ fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
         })
         .cloned()
         .collect::<Vec<_>>();
-    rows.sort_by(|left, right| left.key.cmp(&right.key));
+    sort_listeners(&mut rows, snapshot.interaction.port_sort);
     let endpoint_count = rows.len();
     let process_count = rows
         .iter()
@@ -582,6 +639,14 @@ fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
         "PORTS  /  TCP listeners".to_string(),
         format!(
             "{endpoint_count} endpoints · {process_count} processes · {detached_count} detached{stale}"
+        ),
+        format!(
+            "sort: {} - s sort",
+            match snapshot.interaction.port_sort {
+                crate::app::PortSort::PortAscending => "port asc",
+                crate::app::PortSort::UptimeDescending => "uptime desc",
+                crate::app::PortSort::PidAscending => "pid asc",
+            }
         ),
         "BIND ADDRESS         PROCESS       PID  UPTIME TTY   SIGNAL".to_string(),
     ];
@@ -807,7 +872,11 @@ mod tests {
                 search_edit: String::new(),
                 search_editing: false,
                 selected_category: None,
-                storage_kind_filter: None,
+                storage_kind_filters: Vec::new(),
+                storage_state_filters: Vec::new(),
+                storage_sort: crate::app::StorageSort::SizeDescending,
+                port_sort: crate::app::PortSort::PortAscending,
+                filter_modal: false,
                 selection_key: None,
                 scroll: 0,
                 detail_key: None,
