@@ -16,6 +16,7 @@ pub mod measure;
 pub mod navigation;
 pub mod overview;
 pub mod platform;
+pub mod port_detail;
 pub mod ports_poll;
 pub mod ports_scan;
 pub mod project;

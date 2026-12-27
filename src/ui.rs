@@ -19,6 +19,7 @@ use crate::{
     },
     domain::{ByteCount, Observation},
     overview::category_name,
+    port_detail::port_detail_lines,
     runtime::DiskScanStatus,
     storage_detail::storage_detail_lines,
     summary::format_byte_count,
@@ -242,6 +243,53 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
     build_lines(1)
 }
 
+fn port_detail_view_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    let key = snapshot.interaction.detail_key.as_ref();
+    let listener = key.and_then(|key| {
+        snapshot.ports.value().and_then(|listeners| {
+            listeners
+                .iter()
+                .find(|listener| listener_key(listener) == *key)
+                .or(snapshot
+                    .missing_listener
+                    .as_ref()
+                    .filter(|listener| listener_key(listener) == *key))
+        })
+    });
+    let mut detail = listener
+        .map(|listener| port_detail_lines(listener, &snapshot.artifacts, width))
+        .unwrap_or_else(|| {
+            vec![
+                "PORT DETAIL".to_string(),
+                "The selected listener is no longer present.".to_string(),
+            ]
+        });
+    if listener.is_some_and(|listener| {
+        snapshot
+            .missing_listener
+            .as_ref()
+            .is_some_and(|missing| listener_key(missing) == listener_key(listener))
+    }) {
+        detail.insert(1, "No longer listening".to_string());
+    }
+    let capacity = detail_capacity(height);
+    let max_scroll = detail.len().saturating_sub(capacity);
+    let scroll = snapshot.interaction.detail_scroll.min(max_scroll);
+    let mut lines = detail
+        .iter()
+        .skip(scroll)
+        .take(capacity)
+        .cloned()
+        .collect::<Vec<_>>();
+    let remaining = detail.len().saturating_sub(scroll + capacity);
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more lines (Down) - Esc back"));
+    } else {
+        lines.push("Esc back".to_string());
+    }
+    lines
+}
+
 fn storage_detail_view_lines(
     snapshot: &RenderSnapshot,
     width: usize,
@@ -410,6 +458,9 @@ fn format_elapsed(seconds: u64) -> String {
 }
 
 fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    if snapshot.interaction.detail_key.is_some() {
+        return port_detail_view_lines(snapshot, width, height);
+    }
     let Some(listeners) = snapshot.ports.value() else {
         return vec!["PORTS".to_string(), "listeners unavailable".to_string()];
     };
