@@ -11,6 +11,7 @@ pub mod lsof;
 pub mod macos_ports;
 pub mod measure;
 pub mod platform;
+pub mod ports_poll;
 pub mod project;
 pub mod runtime;
 pub mod scope;
