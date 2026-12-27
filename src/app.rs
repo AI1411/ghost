@@ -2,8 +2,8 @@ use std::{path::Path, time::SystemTime};
 
 use crate::{
     cleanup::{
-        capture_selection, cleanup_candidate, verify_cleanup_selections, CleanupSelection,
-        CleanupVerificationReport,
+        capture_selection, cleanup_candidate, verify_cleanup_selections, CleanupExecutionReport,
+        CleanupExecutionStatus, CleanupSelection, CleanupVerificationReport,
     },
     correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
@@ -204,6 +204,13 @@ pub enum AppAction {
     Stop,
 }
 
+type CleanupExecutor =
+    fn(&CleanupVerificationReport, Option<&MountTable>, SystemTime) -> CleanupExecutionReport;
+
+fn default_cleanup_executor() -> CleanupExecutor {
+    crate::cleanup::execute_cleanup_report
+}
+
 #[derive(Debug)]
 pub struct AppController {
     pub runtime: RuntimeState,
@@ -214,7 +221,8 @@ pub struct AppController {
     interaction: InteractionState,
     scan_roots: Vec<ScanRoot>,
     mount_table: Option<MountTable>,
-    confirmed_cleanup: Option<CleanupVerificationReport>,
+    cleanup_execution: Option<CleanupExecutionReport>,
+    cleanup_executor: CleanupExecutor,
     observed_at_override: Option<SystemTime>,
     quitting: bool,
 }
@@ -230,7 +238,8 @@ impl AppController {
             interaction: InteractionState::default(),
             scan_roots: Vec::new(),
             mount_table: None,
-            confirmed_cleanup: None,
+            cleanup_execution: None,
+            cleanup_executor: default_cleanup_executor(),
             observed_at_override: None,
             quitting: false,
         }
@@ -258,14 +267,13 @@ impl AppController {
         self.mount_table = mount_table;
     }
 
-    pub fn confirmed_cleanup(&self) -> Option<&CleanupVerificationReport> {
-        self.confirmed_cleanup.as_ref().filter(|report| {
-            !report.is_stale_for(
-                &self.interaction.cleanup_selections,
-                &self.runtime.ports,
-                self.mount_table.as_ref(),
-            )
-        })
+    #[cfg(test)]
+    fn set_cleanup_executor(&mut self, executor: CleanupExecutor) {
+        self.cleanup_executor = executor;
+    }
+
+    pub fn cleanup_execution(&self) -> Option<&CleanupExecutionReport> {
+        self.cleanup_execution.as_ref()
     }
 
     pub fn set_observed_at(&mut self, observed_at: SystemTime) {
@@ -1111,7 +1119,23 @@ impl AppController {
                         .map(|review| review.report.clone());
                     if let Some(report) = report {
                         if !self.cleanup_review_stale() && report.movable_count() > 0 {
-                            self.confirmed_cleanup = Some(report);
+                            let execution = (self.cleanup_executor)(
+                                &report,
+                                self.mount_table.as_ref(),
+                                self.observed_at_override.unwrap_or_else(SystemTime::now),
+                            );
+                            let moved_paths: Vec<&Path> = execution
+                                .items
+                                .iter()
+                                .filter(|item| {
+                                    matches!(item.status, CleanupExecutionStatus::Moved { .. })
+                                })
+                                .map(|item| item.selection.path.as_path())
+                                .collect();
+                            self.interaction.cleanup_selections.retain(|selection| {
+                                !moved_paths.contains(&selection.path.as_path())
+                            });
+                            self.cleanup_execution = Some(execution);
                             self.interaction.cleanup_review = None;
                             self.interaction.overlay_scroll = 0;
                         }
@@ -1623,6 +1647,7 @@ mod tests {
             AddressFamily, ArtifactKind, DetectionReason, EndpointKey, IssueCause, IssueDetail,
             IssueSource, IssueSubject, Measurement,
         },
+        platform::test_mount_table,
         runtime::DiskScanStatus,
         signals::{LARGE_THRESHOLD_BYTES, OLD_THRESHOLD_SECONDS},
     };
@@ -2706,10 +2731,42 @@ mod tests {
         app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
     }
 
+    fn fake_cleanup_executor(
+        report: &CleanupVerificationReport,
+        _mount_table: Option<&MountTable>,
+        executed_at: SystemTime,
+    ) -> CleanupExecutionReport {
+        use crate::cleanup::{CleanupDecision, CleanupItemExecution};
+
+        CleanupExecutionReport {
+            executed_at,
+            items: report
+                .items
+                .iter()
+                .map(|item| {
+                    let status = match &item.decision {
+                        CleanupDecision::Candidate => CleanupExecutionStatus::Moved {
+                            destination: item.selection.path.with_file_name("trashed"),
+                        },
+                        CleanupDecision::Hold(reason) => {
+                            CleanupExecutionStatus::Held(reason.clone())
+                        }
+                    };
+                    CleanupItemExecution {
+                        selection: item.selection.clone(),
+                        status,
+                    }
+                })
+                .collect(),
+        }
+    }
+
     fn cleanup_app(fixture: &CleanupFixture, ports: PortsOutcome) -> AppController {
         let mut app = AppController::new();
         app.startup();
         app.set_observed_at(T0);
+        app.set_mount_table(Some(test_mount_table()));
+        app.set_cleanup_executor(fake_cleanup_executor);
         add_artifacts_and_complete(&mut app, vec![fixture.artifact.clone()]);
         app.handle_ports_result(1, ports, T0);
         app.interaction.tab = AppTab::Storage;
@@ -2718,7 +2775,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_review_starts_on_cancel_and_confirm_returns_a_report() {
+    fn cleanup_review_starts_on_cancel_and_confirm_executes_moves() {
         let fixture = cleanup_fixture(ByteCount::Exact(100));
         let mut app = cleanup_app(
             &fixture,
@@ -2735,17 +2792,16 @@ mod tests {
 
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert!(app.interaction.cleanup_review.is_none());
-        assert!(app.confirmed_cleanup().is_none());
+        assert!(app.cleanup_execution().is_none());
 
         app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
         app.handle_input(AppInput::MoveRight, 0, 24, 80);
         app.handle_input(AppInput::Enter, 0, 24, 80);
 
         assert!(app.interaction.cleanup_review.is_none());
-        assert_eq!(app.confirmed_cleanup().unwrap().movable_count(), 1);
-
-        std::fs::remove_dir_all(&fixture.target).unwrap();
-        assert!(app.confirmed_cleanup().is_none());
+        let execution = app.cleanup_execution().unwrap();
+        assert_eq!(execution.moved_count(), 1);
+        assert!(app.interaction.cleanup_selections.is_empty());
     }
 
     #[test]
@@ -2754,6 +2810,7 @@ mod tests {
         let mut app = AppController::new();
         app.startup();
         app.set_observed_at(T0);
+        app.set_mount_table(Some(test_mount_table()));
         add_artifacts_and_complete(&mut app, vec![fixture.artifact.clone()]);
         app.interaction.tab = AppTab::Storage;
         select_cleanup_target(&mut app, &fixture.artifact);
@@ -2775,7 +2832,7 @@ mod tests {
         app.handle_input(AppInput::Enter, 0, 24, 80);
 
         assert!(app.interaction.cleanup_review.is_some());
-        assert!(app.confirmed_cleanup().is_none());
+        assert!(app.cleanup_execution().is_none());
     }
 
     #[test]
@@ -2798,7 +2855,7 @@ mod tests {
         app.handle_input(AppInput::MoveRight, 0, 24, 80);
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert!(app.interaction.cleanup_review.is_some());
-        assert!(app.confirmed_cleanup().is_none());
+        assert!(app.cleanup_execution().is_none());
 
         app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
         let review = app.interaction.cleanup_review.as_ref().unwrap();
@@ -2815,6 +2872,7 @@ mod tests {
         let mut app = AppController::new();
         app.startup();
         app.set_observed_at(T0);
+        app.set_mount_table(Some(test_mount_table()));
         add_artifacts_and_complete(
             &mut app,
             vec![live.artifact.clone(), movable.artifact.clone()],

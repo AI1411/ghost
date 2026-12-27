@@ -177,6 +177,22 @@ pub fn parse_macos_mount_output(input: &str) -> MountTableReport {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_mount_table() -> MountTable {
+    let fs_type = if cfg!(target_os = "macos") {
+        "apfs"
+    } else {
+        "ext4"
+    };
+    MountTable::new(vec![MountEntry {
+        device: None,
+        root: PathBuf::from("/"),
+        mount_point: PathBuf::from("/"),
+        source: Vec::new(),
+        fs_type: fs_type.to_string(),
+    }])
+}
+
 #[cfg(target_os = "linux")]
 pub fn system_mount_table() -> io::Result<MountTableReport> {
     Ok(parse_linux_mountinfo(std::fs::read(
