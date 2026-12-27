@@ -75,24 +75,37 @@ fn parse_address(hex: &str, address_family: AddressFamily) -> Result<IpAddr, Str
                 return Err(format!("invalid IPv4 hex length {}", hex.len()));
             }
             let bytes = parse_hex_bytes(hex)?;
-            Ok(IpAddr::V4(Ipv4Addr::new(
-                bytes[3], bytes[2], bytes[1], bytes[0],
-            )))
+            let bytes = ordered_ipv4_bytes(&bytes, cfg!(target_endian = "little"));
+            Ok(IpAddr::V4(Ipv4Addr::from(bytes)))
         }
         AddressFamily::Ipv6 => {
             if hex.len() != 32 {
                 return Err(format!("invalid IPv6 hex length {}", hex.len()));
             }
             let raw = parse_hex_bytes(hex)?;
-            let mut bytes = [0u8; 16];
-            for word in 0..4 {
-                for byte in 0..4 {
-                    bytes[word * 4 + byte] = raw[word * 4 + (3 - byte)];
-                }
-            }
+            let bytes = ordered_ipv6_bytes(&raw, cfg!(target_endian = "little"));
             Ok(IpAddr::V6(Ipv6Addr::from(bytes)))
         }
     }
+}
+
+fn ordered_ipv4_bytes(raw: &[u8], reverse_words: bool) -> [u8; 4] {
+    if reverse_words {
+        [raw[3], raw[2], raw[1], raw[0]]
+    } else {
+        [raw[0], raw[1], raw[2], raw[3]]
+    }
+}
+
+fn ordered_ipv6_bytes(raw: &[u8], reverse_words: bool) -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    for word in 0..4 {
+        for byte in 0..4 {
+            let source = if reverse_words { 3 - byte } else { byte };
+            bytes[word * 4 + byte] = raw[word * 4 + source];
+        }
+    }
+    bytes
 }
 
 fn parse_hex_bytes(hex: &str) -> Result<Vec<u8>, String> {
@@ -160,6 +173,18 @@ mod tests {
         );
         assert_eq!(report.entries[0].port, 8080);
         assert_eq!(report.entries[2].port, 8080);
+    }
+
+    #[test]
+    fn host_endian_words_are_normalized() {
+        assert_eq!(
+            ordered_ipv4_bytes(&[0x7f, 0x00, 0x00, 0x01], true),
+            [1, 0, 0, 127]
+        );
+        assert_eq!(
+            ordered_ipv4_bytes(&[0x7f, 0x00, 0x00, 0x01], false),
+            [127, 0, 0, 1]
+        );
     }
 
     #[test]
