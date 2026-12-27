@@ -204,12 +204,8 @@ pub enum AppAction {
     Stop,
 }
 
-type CleanupExecutor = fn(
-    &CleanupVerificationReport,
-    &Observation<Vec<Listener>>,
-    Option<&MountTable>,
-    SystemTime,
-) -> CleanupExecutionReport;
+type CleanupExecutor =
+    fn(&CleanupVerificationReport, Option<&MountTable>, SystemTime) -> CleanupExecutionReport;
 
 fn default_cleanup_executor() -> CleanupExecutor {
     crate::cleanup::execute_cleanup_report
@@ -1125,7 +1121,6 @@ impl AppController {
                         if !self.cleanup_review_stale() && report.movable_count() > 0 {
                             let execution = (self.cleanup_executor)(
                                 &report,
-                                &self.runtime.ports,
                                 self.mount_table.as_ref(),
                                 self.observed_at_override.unwrap_or_else(SystemTime::now),
                             );
@@ -2738,7 +2733,6 @@ mod tests {
 
     fn fake_cleanup_executor(
         report: &CleanupVerificationReport,
-        _ports: &Observation<Vec<Listener>>,
         _mount_table: Option<&MountTable>,
         executed_at: SystemTime,
     ) -> CleanupExecutionReport {

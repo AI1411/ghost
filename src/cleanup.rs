@@ -9,6 +9,8 @@ use crate::{
         Artifact, ArtifactKind, ByteCount, DetectionReason, Listener, Measurement, Observation,
     },
     platform::{inspect_link_free, LinkInspection, MountTable},
+    ports_poll::PortsOutcome,
+    ports_scan::scan_ports_once,
     project::{find_project_boundary, BoundaryOutcome},
     trash::{cleanup_environment_supported, move_to_trash, TrashMoveError},
 };
@@ -133,12 +135,43 @@ impl CleanupExecutionReport {
     }
 }
 
+pub type CleanupPortsScanner = fn(Option<&MountTable>, SystemTime) -> Observation<Vec<Listener>>;
+
 pub fn execute_cleanup_report(
     report: &CleanupVerificationReport,
-    ports: &Observation<Vec<Listener>>,
     mount_table: Option<&MountTable>,
     executed_at: SystemTime,
 ) -> CleanupExecutionReport {
+    execute_cleanup_report_with_scanner(report, mount_table, executed_at, scan_ports_for_cleanup)
+}
+
+#[cfg(test)]
+pub(crate) fn execute_cleanup_report_with_scanner(
+    report: &CleanupVerificationReport,
+    mount_table: Option<&MountTable>,
+    executed_at: SystemTime,
+    scanner: CleanupPortsScanner,
+) -> CleanupExecutionReport {
+    execute_cleanup_report_using_scanner(report, mount_table, executed_at, scanner)
+}
+
+#[cfg(not(test))]
+fn execute_cleanup_report_with_scanner(
+    report: &CleanupVerificationReport,
+    mount_table: Option<&MountTable>,
+    executed_at: SystemTime,
+    scanner: CleanupPortsScanner,
+) -> CleanupExecutionReport {
+    execute_cleanup_report_using_scanner(report, mount_table, executed_at, scanner)
+}
+
+fn execute_cleanup_report_using_scanner(
+    report: &CleanupVerificationReport,
+    mount_table: Option<&MountTable>,
+    executed_at: SystemTime,
+    scanner: CleanupPortsScanner,
+) -> CleanupExecutionReport {
+    let fresh_ports = scanner(mount_table, executed_at);
     let items = report
         .items
         .iter()
@@ -147,13 +180,34 @@ pub fn execute_cleanup_report(
             let status = match &item.decision {
                 CleanupDecision::Hold(reason) => CleanupExecutionStatus::Held(reason.clone()),
                 CleanupDecision::Candidate => {
-                    execute_cleanup_candidate(&selection, ports, mount_table)
+                    execute_cleanup_candidate(&selection, &fresh_ports, mount_table)
                 }
             };
             CleanupItemExecution { selection, status }
         })
         .collect();
     CleanupExecutionReport { executed_at, items }
+}
+
+fn scan_ports_for_cleanup(
+    mount_table: Option<&MountTable>,
+    observed_at: SystemTime,
+) -> Observation<Vec<Listener>> {
+    match scan_ports_once(0, mount_table) {
+        PortsOutcome::Success { listeners } => Observation::Success {
+            value: listeners,
+            observed_at,
+        },
+        PortsOutcome::Partial { listeners, issues } => Observation::Partial {
+            value: listeners,
+            observed_at,
+            issues,
+        },
+        PortsOutcome::Failure { issues } => Observation::Failure {
+            observed_at,
+            issues,
+        },
+    }
 }
 
 fn execute_cleanup_candidate(
@@ -717,6 +771,16 @@ mod tests {
             successful_ports(Vec::new(), first_time + std::time::Duration::from_secs(1));
         assert!(report.is_stale_for(&[selection], &refreshed, Some(&test_mount_table())));
     }
+    fn successful_fresh_ports(
+        _mount_table: Option<&MountTable>,
+        observed_at: SystemTime,
+    ) -> Observation<Vec<Listener>> {
+        Observation::Success {
+            value: Vec::new(),
+            observed_at,
+        }
+    }
+
     #[test]
     fn execution_holds_a_changed_target_and_leaves_it_in_place() {
         let fixture = VerificationFixture::new();
@@ -729,8 +793,12 @@ mod tests {
         std::fs::write(fixture.artifact.join("index.js"), "new").unwrap();
         let mount_table = test_mount_table();
 
-        let execution =
-            execute_cleanup_report(&report, &ports, Some(&mount_table), SystemTime::UNIX_EPOCH);
+        let execution = execute_cleanup_report_with_scanner(
+            &report,
+            Some(&mount_table),
+            SystemTime::UNIX_EPOCH,
+            successful_fresh_ports,
+        );
 
         assert_eq!(
             execution.items[0].status,
@@ -751,11 +819,48 @@ mod tests {
         let report = verify(&selection, &ports);
         assert_eq!(only_decision(&report), &CleanupDecision::Candidate);
 
-        let execution = execute_cleanup_report(&report, &ports, None, SystemTime::UNIX_EPOCH);
+        let execution = execute_cleanup_report_with_scanner(
+            &report,
+            None,
+            SystemTime::UNIX_EPOCH,
+            successful_fresh_ports,
+        );
 
         assert_eq!(
             execution.items[0].status,
             CleanupExecutionStatus::Held(CleanupHoldReason::UnsupportedEnvironment)
+        );
+        assert!(fixture.artifact.is_dir());
+    }
+    #[test]
+    fn execution_uses_a_fresh_ports_scan_instead_of_the_review_snapshot() {
+        fn failing_fresh_ports(
+            _mount_table: Option<&MountTable>,
+            observed_at: SystemTime,
+        ) -> Observation<Vec<Listener>> {
+            Observation::Failure {
+                observed_at,
+                issues: Vec::new(),
+            }
+        }
+
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let stale_ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+        let report = verify(&selection, &stale_ports);
+        assert_eq!(only_decision(&report), &CleanupDecision::Candidate);
+        let mount_table = test_mount_table();
+
+        let execution = execute_cleanup_report_with_scanner(
+            &report,
+            Some(&mount_table),
+            SystemTime::UNIX_EPOCH,
+            failing_fresh_ports,
+        );
+
+        assert_eq!(
+            execution.items[0].status,
+            CleanupExecutionStatus::Held(CleanupHoldReason::PortsUnavailable)
         );
         assert!(fixture.artifact.is_dir());
     }

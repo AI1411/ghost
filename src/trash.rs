@@ -707,11 +707,14 @@ mod tests {
         );
         assert_eq!(verification.movable_count(), 1);
 
-        let execution = crate::cleanup::execute_cleanup_report(
+        let execution = crate::cleanup::execute_cleanup_report_with_scanner(
             &verification,
-            &ports,
             Some(&mount_table),
             std::time::SystemTime::UNIX_EPOCH,
+            |_, observed_at| crate::domain::Observation::Success {
+                value: Vec::new(),
+                observed_at,
+            },
         );
 
         assert_eq!(execution.moved_count(), 1);
