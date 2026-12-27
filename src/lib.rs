@@ -6,6 +6,7 @@ pub mod domain;
 pub mod measure;
 pub mod platform;
 pub mod scope;
+pub mod summary;
 pub mod terminal;
 pub mod ui;
 pub mod volume;
