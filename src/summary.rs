@@ -30,45 +30,59 @@ pub fn summarize_artifacts(artifacts: &[Artifact], now: SystemTime) -> Vec<Categ
         grouped.entry(artifact.kind).or_default().push(artifact);
     }
 
-    grouped
-        .into_iter()
-        .map(|(kind, artifacts)| {
-            let total = ByteCount::total(artifacts.iter().map(|artifact| artifact.size));
-            let old_count = artifacts
-                .iter()
-                .filter(|artifact| is_old(artifact, now))
-                .count();
-            let largest = artifacts
-                .iter()
-                .filter_map(|artifact| {
-                    artifact.size.lower_bound().map(|size| {
-                        (
-                            size,
-                            artifact.path.as_os_str().as_encoded_bytes().to_vec(),
-                            LargestArtifact {
-                                path: artifact.path.clone(),
-                                size: artifact.size,
-                            },
-                        )
-                    })
+    let mut summaries = [
+        ArtifactKind::Dependencies,
+        ArtifactKind::BuildOutput,
+        ArtifactKind::ToolCache,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let artifacts = grouped.remove(&kind).unwrap_or_default();
+        let total = ByteCount::total(artifacts.iter().map(|artifact| artifact.size));
+        let old_count = artifacts
+            .iter()
+            .filter(|artifact| is_old(artifact, now))
+            .count();
+        let largest = artifacts
+            .iter()
+            .filter_map(|artifact| {
+                artifact.size.lower_bound().map(|size| {
+                    (
+                        size,
+                        artifact.path.as_os_str().as_encoded_bytes().to_vec(),
+                        LargestArtifact {
+                            path: artifact.path.clone(),
+                            size: artifact.size,
+                        },
+                    )
                 })
-                .max_by(|(left_size, left_path, _), (right_size, right_path, _)| {
-                    left_size
-                        .cmp(right_size)
-                        .then_with(|| right_path.cmp(left_path))
-                })
-                .map(|(_, _, largest)| largest);
+            })
+            .max_by(|(left_size, left_path, _), (right_size, right_path, _)| {
+                left_size
+                    .cmp(right_size)
+                    .then_with(|| right_path.cmp(left_path))
+            })
+            .map(|(_, _, largest)| largest);
 
-            CategorySummary {
-                kind,
-                artifact_count: artifacts.len(),
-                total,
-                old_count,
-                largest,
-                proportions_visible: matches!(total, ByteCount::Exact(_)),
-            }
-        })
-        .collect()
+        CategorySummary {
+            kind,
+            artifact_count: artifacts.len(),
+            total,
+            old_count,
+            largest,
+            proportions_visible: matches!(total, ByteCount::Exact(_)),
+        }
+    })
+    .collect::<Vec<_>>();
+
+    summaries.sort_by(|left, right| {
+        right
+            .total
+            .lower_bound()
+            .cmp(&left.total.lower_bound())
+            .then_with(|| left.kind.cmp(&right.kind))
+    });
+    summaries
 }
 
 fn is_old(artifact: &Artifact, now: SystemTime) -> bool {
@@ -139,7 +153,7 @@ mod tests {
 
         let summaries = summarize_artifacts(&artifacts, now);
 
-        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries.len(), 3);
         assert_eq!(summaries[0].artifact_count, 3);
         assert_eq!(summaries[0].total, ByteCount::AtLeast(300));
         assert_eq!(summaries[0].old_count, 2);
@@ -157,10 +171,16 @@ mod tests {
             SystemTime::now(),
         );
 
-        assert_eq!(zero[0].total, ByteCount::Exact(0));
+        assert!(zero
+            .iter()
+            .all(|summary| summary.total == ByteCount::Exact(0)));
         assert!(zero[0].proportions_visible);
-        assert_eq!(unknown[0].total, ByteCount::Unknown);
-        assert!(!unknown[0].proportions_visible);
+        let unknown_dependencies = unknown
+            .iter()
+            .find(|summary| summary.kind == ArtifactKind::Dependencies)
+            .unwrap();
+        assert_eq!(unknown_dependencies.total, ByteCount::Unknown);
+        assert!(!unknown_dependencies.proportions_visible);
     }
 
     #[test]

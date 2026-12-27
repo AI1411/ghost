@@ -192,6 +192,9 @@ fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
         KeyCode::Char('r') => AppInput::Rescan,
         KeyCode::Tab => AppInput::NextTab,
         KeyCode::Backspace => AppInput::SearchBackspace,
+        KeyCode::Up => AppInput::MoveUp,
+        KeyCode::Down => AppInput::MoveDown,
+        KeyCode::Enter => AppInput::Enter,
         KeyCode::Char(character) => AppInput::SearchChar(character),
         _ => AppInput::Other,
     }

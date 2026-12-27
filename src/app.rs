@@ -3,7 +3,8 @@ use std::time::SystemTime;
 use crate::{
     correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
-    domain::{Artifact, ByteCount, Completeness, Listener, Observation},
+    domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
+    overview::{build_overview, OverviewModel},
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     signals::{evaluate_artifact_signals, ArtifactSignals},
@@ -17,6 +18,9 @@ pub enum AppInput {
     NextTab,
     SearchChar(char),
     SearchBackspace,
+    MoveUp,
+    MoveDown,
+    Enter,
     Other,
 }
 
@@ -47,6 +51,8 @@ impl AppTab {
 pub struct InteractionState {
     pub tab: AppTab,
     pub search: String,
+    pub selected_category: Option<ArtifactKind>,
+    pub storage_kind_filter: Option<ArtifactKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +72,7 @@ pub struct RenderSnapshot {
     pub measured_bytes: ByteCount,
     pub ports: Observation<Vec<Listener>>,
     pub volume: Option<VolumeUsage>,
+    pub overview: OverviewModel,
     pub artifacts: Vec<ArtifactPresentation>,
 }
 
@@ -139,6 +146,8 @@ impl AppController {
             }
             AppInput::NextTab => {
                 self.interaction.tab = self.interaction.tab.next();
+                self.interaction.selected_category = None;
+                self.interaction.storage_kind_filter = None;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::SearchChar(character) => {
@@ -147,6 +156,33 @@ impl AppController {
             }
             AppInput::SearchBackspace => {
                 self.interaction.search.pop();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::MoveUp | AppInput::MoveDown => {
+                if self.interaction.tab != AppTab::Overview {
+                    return Vec::new();
+                }
+                let overview = self.snapshot().overview;
+                let current = overview
+                    .categories
+                    .iter()
+                    .position(|category| category.kind == overview.selected_category)
+                    .unwrap_or(0);
+                let next = if input == AppInput::MoveDown {
+                    (current + 1).min(overview.categories.len() - 1)
+                } else {
+                    current.saturating_sub(1)
+                };
+                self.interaction.selected_category = Some(overview.categories[next].kind);
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::Enter => {
+                if self.interaction.tab != AppTab::Overview {
+                    return Vec::new();
+                }
+                let selected = self.snapshot().overview.selected_category;
+                self.interaction.tab = AppTab::Storage;
+                self.interaction.storage_kind_filter = Some(selected);
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Other => Vec::new(),
@@ -247,6 +283,19 @@ impl AppController {
 
     pub fn snapshot(&self) -> RenderSnapshot {
         let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+        let scan_final = matches!(
+            self.runtime.disk.status,
+            crate::runtime::DiskScanStatus::Success { .. }
+                | crate::runtime::DiskScanStatus::Partial { .. }
+        );
+        let observed_at = SystemTime::now();
+        let overview = build_overview(
+            &artifacts,
+            &self.runtime.ports,
+            scan_final,
+            self.interaction.selected_category,
+            observed_at,
+        );
         let current_listeners = match &self.runtime.ports {
             Observation::Success { value, .. } | Observation::Partial { value, .. } => {
                 value.as_slice()
@@ -254,7 +303,6 @@ impl AppController {
             _ => &[],
         };
         let correlation = build_correlation_index(&artifacts, current_listeners);
-        let observed_at = SystemTime::now();
         let artifacts = artifacts
             .into_iter()
             .map(|artifact| {
@@ -279,6 +327,7 @@ impl AppController {
             measured_bytes: self.runtime.disk.measured_bytes,
             ports: self.runtime.ports.clone(),
             volume: self.volume.clone(),
+            overview,
             artifacts,
         }
     }
@@ -477,6 +526,44 @@ mod tests {
         assert!(actions.contains(&AppAction::CancelDiskScan { generation: 1 }));
         assert!(actions.contains(&AppAction::CancelPortsScan { request_id: 1 }));
         assert_eq!(actions.last(), Some(&AppAction::Stop));
+    }
+
+    #[test]
+    fn overview_selects_largest_category_and_enter_filters_storage() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut dependency = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        dependency.kind = ArtifactKind::Dependencies;
+        let mut output = artifact("/repo/app/target", None, ByteCount::Exact(300), 0);
+        output.kind = ArtifactKind::BuildOutput;
+        for artifact in [dependency, output] {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+
+        let overview = app.snapshot().overview;
+        assert_eq!(overview.selected_category, ArtifactKind::BuildOutput);
+        assert!(overview.proportions_visible);
+        assert_eq!(overview.dev_files, ByteCount::Exact(400));
+        assert_eq!(
+            overview
+                .selected_largest()
+                .map(|largest| largest.path.as_path()),
+            Some(std::path::Path::new("/repo/app/target"))
+        );
+
+        app.handle_input(AppInput::Enter, 0);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        assert_eq!(
+            app.interaction.storage_kind_filter,
+            Some(ArtifactKind::BuildOutput)
+        );
     }
 
     #[test]
