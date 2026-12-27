@@ -12,7 +12,11 @@ impl std::ops::Add for ByteCount {
 
     fn add(self, other: Self) -> Self::Output {
         match (self, other) {
-            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
+            (Self::Unknown, Self::Unknown) => Self::Unknown,
+            (Self::Unknown, Self::Exact(value))
+            | (Self::Exact(value), Self::Unknown)
+            | (Self::Unknown, Self::AtLeast(value))
+            | (Self::AtLeast(value), Self::Unknown) => Self::AtLeast(value),
             (Self::Exact(left), Self::Exact(right)) => left
                 .checked_add(right)
                 .map(Self::Exact)
@@ -34,9 +38,21 @@ impl ByteCount {
     where
         I: IntoIterator<Item = Self>,
     {
-        values
-            .into_iter()
-            .fold(Self::ZERO, |total, value| total + value)
+        let mut total = Self::ZERO;
+        let mut saw_value = false;
+        let mut saw_known = false;
+
+        for value in values {
+            saw_value = true;
+            saw_known |= value != Self::Unknown;
+            total = total + value;
+        }
+
+        if saw_value && !saw_known {
+            Self::Unknown
+        } else {
+            total
+        }
     }
 
     pub fn lower_bound(self) -> Option<u64> {
@@ -240,8 +256,21 @@ mod tests {
                 ByteCount::AtLeast(3),
                 ByteCount::AtLeast(5),
             ),
-            (ByteCount::Unknown, ByteCount::Exact(0), ByteCount::Unknown),
-            (ByteCount::Exact(0), ByteCount::Unknown, ByteCount::Unknown),
+            (
+                ByteCount::Unknown,
+                ByteCount::Exact(0),
+                ByteCount::AtLeast(0),
+            ),
+            (
+                ByteCount::Exact(4),
+                ByteCount::Unknown,
+                ByteCount::AtLeast(4),
+            ),
+            (
+                ByteCount::Unknown,
+                ByteCount::AtLeast(4),
+                ByteCount::AtLeast(4),
+            ),
             (
                 ByteCount::Exact(u64::MAX),
                 ByteCount::Exact(1),
@@ -260,6 +289,10 @@ mod tests {
         assert_eq!(
             ByteCount::total([ByteCount::Unknown, ByteCount::Unknown]),
             ByteCount::Unknown
+        );
+        assert_eq!(
+            ByteCount::total([ByteCount::Exact(12), ByteCount::Unknown]),
+            ByteCount::AtLeast(12)
         );
         assert_eq!(
             ByteCount::total([
