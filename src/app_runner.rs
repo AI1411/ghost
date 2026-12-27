@@ -80,7 +80,6 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
             &mut stop,
         )?;
 
-        disk_worker.reap_finished(&plan);
         let mut events = Vec::new();
         if let Some(worker) = disk_worker.active_worker() {
             while let Some(event) = worker.queue.try_pop() {
@@ -98,6 +97,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                 &mut stop,
             )?;
         }
+        disk_worker.reap_finished(&plan);
 
         while let Ok((request_id, outcome, observed_at)) = ports_rx.try_recv() {
             ports.finished(request_id, &ports_tx);
