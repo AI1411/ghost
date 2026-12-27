@@ -114,8 +114,11 @@ pub fn measure_tree_with_registry(
             true
         };
 
-        if count_entry && (metadata.is_dir() || metadata.is_file()) {
-            known_bytes = add_blocks(known_bytes, &metadata, &path, &mut issues, &mut size_known);
+        if metadata.is_dir() || metadata.is_file() {
+            if count_entry {
+                known_bytes =
+                    add_blocks(known_bytes, &metadata, &path, &mut issues, &mut size_known);
+            }
             match metadata.modified() {
                 Ok(modified) => latest = Some(latest.map_or(modified, |old| old.max(modified))),
                 Err(error) => {
@@ -336,8 +339,9 @@ mod tests {
         std::fs::create_dir_all(&second_tree).expect("second tree");
         let first = first_tree.join("shared");
         let second = second_tree.join("shared");
-        std::fs::write(&first, "content").expect("file");
+        std::fs::File::create(&first).expect("file");
         std::fs::hard_link(&first, &second).expect("hardlink");
+        std::fs::write(&first, "content").expect("write shared content");
         let mut registry = HardlinkRegistry::new();
 
         let first_report =
@@ -355,6 +359,10 @@ mod tests {
         );
         assert!(first_report.shared_files);
         assert!(second_report.shared_files);
+        assert_eq!(
+            first_report.latest_modified.value,
+            second_report.latest_modified.value
+        );
     }
 
     #[cfg(unix)]
