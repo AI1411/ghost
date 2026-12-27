@@ -282,6 +282,28 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn inaccessible_cache_path_is_distinguished_from_missing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_temp, home) = canonical_tempdir();
+        let npm = home.join(".npm");
+        std::fs::create_dir_all(npm.join("_cacache")).expect("npm cache");
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o0)).expect("chmod");
+        let roots = [scan_root(&home)];
+
+        let probes = probe_standard_caches(&home, CachePlatform::MacOs, &roots, None);
+        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o700)).expect("restore");
+
+        assert_eq!(
+            probe(&probes, CacheKind::Npm).status,
+            CacheStatus::Rejected(CacheRejection::Inaccessible(
+                io::ErrorKind::PermissionDenied
+            ))
+        );
+    }
+
     #[test]
     fn non_directory_at_cache_path_is_not_a_cache() {
         let (_temp, home) = canonical_tempdir();
