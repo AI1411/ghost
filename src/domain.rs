@@ -207,6 +207,7 @@ pub struct EndpointKey {
     pub start_token: String,
     pub address_family: AddressFamily,
     pub address: IpAddr,
+    pub scope_id: Option<u32>,
     pub port: u16,
 }
 
@@ -302,6 +303,24 @@ mod tests {
             ]),
             ByteCount::AtLeast(u64::MAX)
         );
+    }
+
+    #[test]
+    fn endpoint_key_includes_ipv6_scope() {
+        let base = EndpointKey {
+            pid: 42,
+            start_token: "start".to_string(),
+            address_family: AddressFamily::Ipv6,
+            address: IpAddr::from(std::net::Ipv6Addr::LOCALHOST),
+            scope_id: Some(1),
+            port: 8080,
+        };
+        let other_scope = EndpointKey {
+            scope_id: Some(2),
+            ..base.clone()
+        };
+
+        assert_ne!(base, other_scope);
     }
 
     #[test]
