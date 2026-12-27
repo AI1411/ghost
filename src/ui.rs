@@ -464,7 +464,17 @@ fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
     let Some(listeners) = snapshot.ports.value() else {
         return vec!["PORTS".to_string(), "listeners unavailable".to_string()];
     };
-    let mut rows = listeners.clone();
+    let mut rows = listeners
+        .iter()
+        .filter(|listener| {
+            snapshot
+                .interaction
+                .port_key_filter
+                .as_ref()
+                .is_none_or(|filter| filter.contains(&listener_key(listener)))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     rows.sort_by(|left, right| left.key.cmp(&right.key));
     let endpoint_count = rows.len();
     let process_count = rows
@@ -713,6 +723,8 @@ mod tests {
                 scroll: 0,
                 detail_key: None,
                 detail_scroll: 0,
+                port_key_filter: None,
+                ports_return: None,
             },
             disk: DiskScanStatus::NotStarted,
             disk_target_count: 0,

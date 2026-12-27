@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::domain::{Artifact, EndpointKey, Listener, Observation};
+use crate::domain::{Artifact, ArtifactKind, EndpointKey, Listener, Observation};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CorrelationIndex {
@@ -41,6 +41,9 @@ pub fn build_correlation_index(
     let mut listeners_by_boundary: BTreeMap<PathBuf, Vec<EndpointKey>> = BTreeMap::new();
 
     for artifact in artifacts {
+        if artifact.kind == ArtifactKind::ToolCache {
+            continue;
+        }
         if let Some(boundary) = &artifact.project_boundary {
             artifacts_by_boundary
                 .entry(boundary.clone())
@@ -168,6 +171,18 @@ mod tests {
         );
         assert_eq!(index.artifacts_for_listener(&listeners[0].key).len(), 2);
         assert!(index.is_live(Path::new("/repo/app/node_modules")));
+    }
+
+    #[test]
+    fn common_caches_are_not_correlated_even_inside_a_boundary() {
+        let mut cache = artifact("/repo/app/cache", Some("/repo/app"));
+        cache.kind = ArtifactKind::ToolCache;
+        let listeners = vec![listener(8080, Some("/repo/app"), "start-a")];
+
+        let index = build_correlation_index(&[cache.clone()], &listeners);
+
+        assert!(!index.is_live(&cache.path));
+        assert!(index.artifacts_for_listener(&listeners[0].key).is_empty());
     }
 
     #[test]

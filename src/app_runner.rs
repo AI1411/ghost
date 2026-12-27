@@ -192,6 +192,7 @@ fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
         KeyCode::Char('q') => AppInput::Quit,
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
         KeyCode::Char('r') => AppInput::Rescan,
+        KeyCode::Char('p') => AppInput::JumpToPorts,
         KeyCode::Tab => AppInput::NextTab,
         KeyCode::Backspace => AppInput::SearchBackspace,
         KeyCode::Up => AppInput::MoveUp,
