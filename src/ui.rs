@@ -186,42 +186,53 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         })
         .collect::<Vec<_>>();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
-    let capacity = storage_list_capacity(height);
     let scroll = snapshot
         .interaction
         .scroll
         .min(filtered.len().saturating_sub(1));
     let (selected_key, selection_missing) =
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
-    let mut lines = vec![format!(
-        "STORAGE - {filter} - {} items, {}",
-        filtered.len(),
-        format_byte_count(filtered_total)
-    )];
-    lines.extend(
-        filtered
-            .iter()
-            .skip(scroll)
-            .take(capacity)
-            .map(|item| artifact_line(item, width, selected_key.as_deref())),
-    );
-    let remaining = filtered.len().saturating_sub(scroll + capacity);
-    if remaining > 0 {
-        lines.push(format!("... {remaining} more (PageDown)"));
+    let build_lines = |capacity: usize| {
+        let mut lines = vec![format!(
+            "STORAGE - {filter} - {} items, {}",
+            filtered.len(),
+            format_byte_count(filtered_total)
+        )];
+        lines.extend(
+            filtered
+                .iter()
+                .skip(scroll)
+                .take(capacity)
+                .map(|item| artifact_line(item, width, selected_key.as_deref())),
+        );
+        let remaining = filtered.len().saturating_sub(scroll + capacity);
+        if remaining > 0 {
+            lines.push(format!("... {remaining} more (PageDown)"));
+        }
+        lines.push(String::new());
+        if selection_missing {
+            lines.push("SELECTED  no longer present".to_string());
+        } else if let Some(selected) = selected_key.as_ref().and_then(|key| {
+            filtered
+                .iter()
+                .find(|item| artifact_key(&item.artifact.path) == *key)
+        }) {
+            lines.extend(selected_summary_lines(selected, width));
+        } else {
+            lines.push("SELECTED  none".to_string());
+        }
+        lines
+    };
+
+    let available_rows = height.saturating_sub(4).max(1);
+    let max_capacity = storage_list_capacity(height).min(filtered.len()).max(1);
+    for capacity in (1..=max_capacity).rev() {
+        let lines = build_lines(capacity);
+        if lines.len() <= available_rows {
+            return lines;
+        }
     }
-    lines.push(String::new());
-    if selection_missing {
-        lines.push("SELECTED  no longer present".to_string());
-    } else if let Some(selected) = selected_key.as_ref().and_then(|key| {
-        filtered
-            .iter()
-            .find(|item| artifact_key(&item.artifact.path) == *key)
-    }) {
-        lines.extend(selected_summary_lines(selected, width));
-    } else {
-        lines.push("SELECTED  none".to_string());
-    }
-    lines
+    build_lines(1)
 }
 
 fn choose_storage_selection(
@@ -267,16 +278,17 @@ fn selected_summary_lines(item: &crate::app::ArtifactPresentation, width: usize)
     };
     let mut lines = vec!["SELECTED".to_string()];
     lines.extend(wrap_cells(&path, width.max(1)));
-    lines.extend([
-        format!(
-            "{} {} {} {}",
-            category_name(item.artifact.kind),
-            format_byte_count(item.artifact.size),
-            artifact_age(item),
-            labels
-        ),
-        format!("related listeners: {listeners}"),
-    ]);
+    lines.extend([format!(
+        "{} {} {} {}",
+        category_name(item.artifact.kind),
+        format_byte_count(item.artifact.size),
+        artifact_age(item),
+        labels
+    )]);
+    lines.extend(wrap_cells(
+        &format!("related listeners: {listeners}"),
+        width.max(1),
+    ));
     lines
 }
 
@@ -474,6 +486,54 @@ mod tests {
     }
 
     #[test]
+    fn long_selected_path_leaves_room_for_related_listeners() {
+        use crate::{
+            app::InteractionState,
+            overview::{build_overview, OverviewMeasurement},
+        };
+        use std::time::UNIX_EPOCH;
+
+        let items = (0..12)
+            .map(|index| {
+                let mut item = presentation(true, 3000 + index);
+                item.artifact.path = std::path::PathBuf::from(format!(
+                    "/very/long/shared/prefix/that/keeps/going/project-{index}/node_modules"
+                ));
+                item
+            })
+            .collect::<Vec<_>>();
+        let snapshot = RenderSnapshot {
+            interaction: InteractionState {
+                tab: AppTab::Storage,
+                search: String::new(),
+                selected_category: None,
+                storage_kind_filter: None,
+                selection_key: None,
+                scroll: 0,
+            },
+            disk: DiskScanStatus::NotStarted,
+            disk_target_count: 0,
+            measured_bytes: ByteCount::Exact(0),
+            ports: Observation::NotStarted,
+            volume: None,
+            overview: build_overview(
+                &[],
+                &Observation::NotStarted,
+                OverviewMeasurement::Complete,
+                None,
+                UNIX_EPOCH,
+            ),
+            artifacts: items,
+        };
+
+        let lines = storage_text_lines(&snapshot, 80, 24);
+        assert!(lines.len() <= 20);
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("related listeners:")));
+    }
+
+    #[test]
     fn missing_requested_selection_is_not_replaced_by_first_row() {
         let item = presentation(true, 3000);
         let rows = [&item];
@@ -506,8 +566,9 @@ mod tests {
 
         assert!(first.contains(":3000 node(pid 42)"));
         assert!(!first.contains(":4000"));
-        assert!(second.contains(":4000 node(pid 42)"));
-        assert!(second.replace('\n', "").contains("/repo/app/node_modules"));
+        let flattened = second.replace('\n', "");
+        assert!(flattened.contains(":4000 node(pid 42)"));
+        assert!(flattened.contains("/repo/app/node_modules"));
         assert!(!second.contains('…'));
         assert!(!second.contains(":3000"));
     }
