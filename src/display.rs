@@ -124,7 +124,9 @@ mod tests {
 
         assert_eq!(wrapped.concat(), "ab日本e\u{301}🙂cd");
         assert!(wrapped.len() > 1);
-        assert!(wrapped.iter().all(|line| cell_width(line) <= 4 || line == "🙂"));
+        assert!(wrapped
+            .iter()
+            .all(|line| cell_width(line) <= 4 || line == "🙂"));
     }
 
     #[test]
