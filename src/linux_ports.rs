@@ -120,7 +120,7 @@ fn scan_processes_with_hook(
 
     for pid in pids {
         let process_dir = proc_root.join(pid.to_string());
-        let before_contents = match fs::read_to_string(process_dir.join("stat")) {
+        let before_contents = match fs::read(process_dir.join("stat")) {
             Ok(contents) => contents,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
@@ -184,7 +184,7 @@ fn scan_processes_with_hook(
             Err(_) => Measurement::unknown(),
         };
 
-        let after_contents = match fs::read_to_string(process_dir.join("stat")) {
+        let after_contents = match fs::read(process_dir.join("stat")) {
             Ok(contents) => contents,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
@@ -262,32 +262,43 @@ struct ParsedProcStat {
     start_ticks: u64,
 }
 
-fn parse_proc_stat(contents: &str) -> Result<ParsedProcStat, String> {
+fn parse_proc_stat(contents: &[u8]) -> Result<ParsedProcStat, String> {
     let open = contents
-        .find('(')
+        .iter()
+        .position(|byte| *byte == b'(')
         .ok_or_else(|| "missing comm opening parenthesis".to_string())?;
     let close = contents
-        .rfind(')')
+        .iter()
+        .rposition(|byte| *byte == b')')
         .ok_or_else(|| "missing comm closing parenthesis".to_string())?;
     if close <= open {
         return Err("invalid comm delimiters".to_string());
     }
-    let comm = contents[open + 1..close].to_string();
-    let fields: Vec<&str> = contents[close + 1..].split_whitespace().collect();
+    let comm = String::from_utf8_lossy(&contents[open + 1..close]).into_owned();
+    let fields: Vec<&[u8]> = contents[close + 1..]
+        .split(|byte| byte.is_ascii_whitespace())
+        .filter(|field| !field.is_empty())
+        .collect();
     if fields.len() <= 19 {
         return Err("too few stat fields".to_string());
     }
-    let tty_nr = fields[4]
-        .parse()
-        .map_err(|_| format!("invalid tty_nr '{}'", fields[4]))?;
-    let start_ticks = fields[19]
-        .parse()
-        .map_err(|_| format!("invalid starttime '{}'", fields[19]))?;
+    let tty_nr = parse_ascii_number(fields[4], "tty_nr")?;
+    let start_ticks = parse_ascii_number(fields[19], "starttime")?;
     Ok(ParsedProcStat {
         comm,
         tty_nr,
         start_ticks,
     })
+}
+
+fn parse_ascii_number<T>(field: &[u8], name: &str) -> Result<T, String>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    let text = std::str::from_utf8(field).map_err(|_| format!("invalid {name} encoding"))?;
+    text.parse()
+        .map_err(|error| format!("invalid {name} '{text}': {error}"))
 }
 
 fn read_effective_uid(process_dir: &Path) -> io::Result<u32> {
@@ -577,18 +588,39 @@ mod tests {
     #[test]
     fn changed_start_ticks_do_not_pass_identity_check() {
         assert_ne!(
-            parse_proc_stat(&stat("server", 0, 100))
+            parse_proc_stat(stat("server", 0, 100).as_bytes())
                 .unwrap()
                 .start_ticks,
-            parse_proc_stat(&stat("server", 0, 101))
+            parse_proc_stat(stat("server", 0, 101).as_bytes())
                 .unwrap()
                 .start_ticks
         );
     }
 
     #[test]
+    fn invalid_utf8_in_truncated_comm_does_not_drop_process() {
+        let temp = TempDir::new().unwrap();
+        let proc_root = temp.path().join("proc");
+        fs::create_dir_all(&proc_root).unwrap();
+        write_process(&proc_root, 123, 1000, "server", 0, 200, &[44], None);
+        let mut raw_stat = b"123 (dev-".to_vec();
+        raw_stat.push(0xff);
+        raw_stat.extend_from_slice(b") S 1 2 3 0 4 5 0 0 0 0 0 0 0 0 0 0 20 0 200 0 0");
+        fs::write(proc_root.join("123/stat"), raw_stat).unwrap();
+
+        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", 1000, 1_000, 100);
+
+        assert_eq!(report.listeners.len(), 1);
+        assert!(report.listeners[0]
+            .process_name
+            .as_ref()
+            .unwrap()
+            .contains(char::REPLACEMENT_CHARACTER));
+    }
+
+    #[test]
     fn comm_with_spaces_and_parenthesis_is_parsed() {
-        let parsed = parse_proc_stat(&stat("dev (server)", 123, 999)).unwrap();
+        let parsed = parse_proc_stat(stat("dev (server)", 123, 999).as_bytes()).unwrap();
         assert_eq!(parsed.comm, "dev (server)");
         assert_eq!(parsed.tty_nr, 123);
         assert_eq!(parsed.start_ticks, 999);
