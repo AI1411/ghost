@@ -289,9 +289,36 @@ pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<Str
                 })
                 .unwrap_or(0),
         };
-        if count == 0 {
+        let storage_unavailable = matches!(snapshot.disk, DiskScanStatus::Failure { .. });
+        let ports_unavailable = snapshot.ports.value().is_none();
+        let unavailable = match snapshot.interaction.tab {
+            AppTab::Storage => storage_unavailable,
+            AppTab::Ports => ports_unavailable,
+            AppTab::Overview => storage_unavailable && ports_unavailable,
+        };
+        let incomplete = match snapshot.interaction.tab {
+            AppTab::Storage => !matches!(snapshot.disk, DiskScanStatus::Success { .. }),
+            AppTab::Ports => !matches!(snapshot.ports, Observation::Success { .. }),
+            AppTab::Overview => {
+                !matches!(snapshot.disk, DiskScanStatus::Success { .. })
+                    || !matches!(snapshot.ports, Observation::Success { .. })
+            }
+        };
+        if unavailable {
+            lines.push(format!(
+                "  search `{query}` cannot be evaluated because acquisition failed - press r to retry"
+            ));
+        } else if count == 0 && incomplete {
+            lines.push(format!(
+                "  search `{query}` has no matches in the currently known rows - acquisition is incomplete; press r to retry"
+            ));
+        } else if count == 0 {
             lines.push(format!(
                 "  search `{query}` has no matching results - Esc clears it"
+            ));
+        } else if incomplete {
+            lines.push(format!(
+                "  search `{query}` matches {count} currently known rows - acquisition is incomplete"
             ));
         } else {
             lines.push(format!("  search `{query}` matches {count} rows"));
@@ -1069,6 +1096,7 @@ mod tests {
             UNIX_EPOCH,
         );
         let mut snapshot = app.snapshot();
+        snapshot.interaction.tab = AppTab::Ports;
         snapshot.interaction.search = "missing".to_string();
 
         let lines = diagnostic_text_lines(&snapshot, 100);
@@ -1080,7 +1108,7 @@ mod tests {
         assert!(text.contains("state: failed"));
         assert!(text.contains("listeners are unknown"));
         assert!(text.contains("press r to retry"));
-        assert!(text.contains("search `missing` has no matching results"));
+        assert!(text.contains("search `missing` cannot be evaluated because acquisition failed"));
     }
 
     #[test]
