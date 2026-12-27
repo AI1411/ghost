@@ -191,21 +191,8 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         .interaction
         .scroll
         .min(filtered.len().saturating_sub(1));
-    let selected_key = snapshot
-        .interaction
-        .selection_key
-        .as_ref()
-        .filter(|key| {
-            filtered
-                .iter()
-                .any(|item| artifact_key(&item.artifact.path) == **key)
-        })
-        .cloned()
-        .or_else(|| {
-            filtered
-                .first()
-                .map(|item| artifact_key(&item.artifact.path))
-        });
+    let (selected_key, selection_missing) =
+        choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
     let mut lines = vec![format!(
         "STORAGE - {filter} - {} items, {}",
         filtered.len(),
@@ -223,7 +210,9 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         lines.push(format!("... {remaining} more (PageDown)"));
     }
     lines.push(String::new());
-    if let Some(selected) = selected_key.as_ref().and_then(|key| {
+    if selection_missing {
+        lines.push("SELECTED  no longer present".to_string());
+    } else if let Some(selected) = selected_key.as_ref().and_then(|key| {
         filtered
             .iter()
             .find(|item| artifact_key(&item.artifact.path) == *key)
@@ -233,6 +222,24 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         lines.push("SELECTED  none".to_string());
     }
     lines
+}
+
+fn choose_storage_selection(
+    filtered: &[&crate::app::ArtifactPresentation],
+    requested: Option<&String>,
+) -> (Option<String>, bool) {
+    if let Some(requested) = requested {
+        let exists = filtered
+            .iter()
+            .any(|item| artifact_key(&item.artifact.path) == *requested);
+        return (Some(requested.clone()), !exists);
+    }
+    (
+        filtered
+            .first()
+            .map(|item| artifact_key(&item.artifact.path)),
+        false,
+    )
 }
 
 fn selected_summary_lines(item: &crate::app::ArtifactPresentation, width: usize) -> Vec<String> {
@@ -464,6 +471,24 @@ mod tests {
             time_partial: false,
             related_listeners: vec![listener],
         }
+    }
+
+    #[test]
+    fn missing_requested_selection_is_not_replaced_by_first_row() {
+        let item = presentation(true, 3000);
+        let rows = [&item];
+        let missing_key = "ffff".to_string();
+
+        let (selected, missing) = choose_storage_selection(&rows, Some(&missing_key));
+        assert_eq!(selected, Some(missing_key));
+        assert!(missing);
+
+        let (selected, missing) = choose_storage_selection(&rows, None);
+        assert_eq!(
+            selected,
+            Some(artifact_key(std::path::Path::new("/repo/app/node_modules")))
+        );
+        assert!(!missing);
     }
 
     #[test]
