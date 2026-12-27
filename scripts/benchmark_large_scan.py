@@ -131,13 +131,15 @@ def percentile_95(values):
 
 
 def read_available(master, decoder, screen):
+    received = False
     while True:
         try:
             chunk = os.read(master, 65536)
         except (BlockingIOError, OSError):
-            return
+            return received
         if not chunk:
-            return
+            return received
+        received = True
         screen.feed(decoder.decode(chunk))
 
 
@@ -176,8 +178,8 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         end = time.monotonic() + duration
         while time.monotonic() < end:
             ready, _, _ = select.select([master], [], [], max(0, end - time.monotonic()))
-            if ready:
-                read_available(master, decoder, screen)
+            if ready and read_available(master, decoder, screen):
+                return
 
     while process.poll() is None and time.monotonic() - started < 5:
         pump(0.05)
