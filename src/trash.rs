@@ -148,11 +148,12 @@ fn linux_home_trash_matches_device(path: &Path) -> bool {
     };
     let user = unsafe { libc::geteuid() };
     let trash = home.join("Trash");
+    let protected = linux_trash_has_private_boundary(&trash, user);
     for component in [&trash, &trash.join("files"), &trash.join("info")] {
         match std::fs::symlink_metadata(component) {
             Ok(metadata)
                 if metadata.file_type().is_symlink()
-                    || !linux_private_directory_metadata(&metadata, user) =>
+                    || !linux_trash_component_metadata(&metadata, user, protected) =>
             {
                 return false;
             }
@@ -202,18 +203,40 @@ fn linux_rename_noreplace_supported() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_private_directory_metadata(metadata: &std::fs::Metadata, user: u32) -> bool {
+fn linux_trash_has_private_boundary(trash: &Path, user: u32) -> bool {
     use std::os::unix::fs::MetadataExt;
 
-    metadata.is_dir() && metadata.uid() == user && metadata.mode() & 0o077 == 0
+    trash.ancestors().any(|ancestor| {
+        std::fs::symlink_metadata(ancestor).is_ok_and(|metadata| {
+            metadata.is_dir() && metadata.uid() == user && metadata.mode() & 0o077 == 0
+        })
+    })
 }
 
 #[cfg(target_os = "linux")]
-fn linux_prepare_private_directory(path: &Path, user: u32) -> Result<(), TrashMoveError> {
+fn linux_trash_component_metadata(
+    metadata: &std::fs::Metadata,
+    user: u32,
+    protected: bool,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    metadata.is_dir()
+        && metadata.uid() == user
+        && metadata.mode() & 0o022 == 0
+        && (protected || metadata.mode() & 0o077 == 0)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_prepare_trash_directory(
+    path: &Path,
+    user: u32,
+    protected: bool,
+) -> Result<(), TrashMoveError> {
     use std::os::unix::fs::DirBuilderExt;
 
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) if linux_private_directory_metadata(&metadata, user) => Ok(()),
+        Ok(metadata) if linux_trash_component_metadata(&metadata, user, protected) => Ok(()),
         Ok(_) => Err(TrashMoveError::Unsupported(format!(
             "trash component is not a private directory: {}",
             path.display()
@@ -222,7 +245,7 @@ fn linux_prepare_private_directory(path: &Path, user: u32) -> Result<(), TrashMo
             match std::fs::DirBuilder::new().mode(0o700).create(path) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    linux_prepare_private_directory(path, user)
+                    linux_prepare_trash_directory(path, user, protected)
                 }
                 Err(error) => Err(TrashMoveError::Unsupported(format!(
                     "trash directory cannot be created: {error}"
@@ -290,8 +313,9 @@ fn linux_move_to_trash(path: &Path) -> Result<PathBuf, TrashMoveError> {
         TrashMoveError::Unsupported(format!("XDG data home is unavailable: {error}"))
     })?;
     let user = unsafe { libc::geteuid() };
+    let protected = linux_trash_has_private_boundary(&trash, user);
     for component in [&trash, &files, &info] {
-        linux_prepare_private_directory(component, user)?;
+        linux_prepare_trash_directory(component, user, protected)?;
     }
 
     let target_metadata = std::fs::symlink_metadata(path).map_err(|error| {
@@ -619,6 +643,30 @@ mod tests {
             assert!(contents.contains("[Trash Info]\nPath=/"));
             assert!(contents.contains("DeletionDate="));
         }
+    }
+
+    #[test]
+    fn linux_existing_readable_trash_is_allowed_behind_a_private_parent() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let xdg = root.join("xdg");
+        for directory in [
+            xdg.join("Trash"),
+            xdg.join("Trash/files"),
+            xdg.join("Trash/info"),
+        ] {
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _xdg = XdgGuard::set(&xdg);
+        let target = target(&root.join("project"));
+        let identity = file_identity(&target).unwrap();
+
+        let moved = move_to_trash(&target, identity).unwrap();
+
+        assert!(moved.destination.join("index.js").is_file());
+        assert!(!target.exists());
     }
 
     #[test]
