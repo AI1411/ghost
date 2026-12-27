@@ -222,6 +222,8 @@ fn map_input(
         KeyCode::Char('r') => AppInput::Rescan,
         KeyCode::Char('p') => AppInput::JumpToPorts,
         KeyCode::Char('/') => AppInput::StartSearch,
+        KeyCode::Char('f') => AppInput::ToggleFilterMode,
+        KeyCode::Char('s') => AppInput::CycleSort,
         KeyCode::Tab => AppInput::NextTab,
         KeyCode::Backspace => AppInput::SearchBackspace,
         KeyCode::Up => AppInput::MoveUp,
@@ -371,6 +373,18 @@ mod tests {
         assert_eq!(
             map_input(KeyCode::Char('/'), KeyModifiers::empty(), false, false),
             AppInput::StartSearch
+        );
+    }
+
+    #[test]
+    fn filter_and_sort_keys_are_commands_outside_search_editing() {
+        assert_eq!(
+            map_input(KeyCode::Char('f'), KeyModifiers::empty(), false, false),
+            AppInput::ToggleFilterMode
+        );
+        assert_eq!(
+            map_input(KeyCode::Char('s'), KeyModifiers::empty(), false, false),
+            AppInput::CycleSort
         );
     }
 }
