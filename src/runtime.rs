@@ -1,6 +1,9 @@
 use std::time::SystemTime;
 
-use crate::domain::{Artifact, ByteCount, IssueDetail, Listener, Observation};
+use crate::{
+    domain::{Artifact, ByteCount, IssueDetail, Listener, Observation},
+    ports_poll::{apply_ports_outcome, PortsOutcome},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeState {
@@ -82,20 +85,6 @@ pub enum DiskCompletion {
     },
     Partial {
         artifacts: Vec<Artifact>,
-        issues: Vec<IssueDetail>,
-    },
-    Failure {
-        issues: Vec<IssueDetail>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PortsOutcome {
-    Success {
-        listeners: Vec<Listener>,
-    },
-    Partial {
-        listeners: Vec<Listener>,
         issues: Vec<IssueDetail>,
     },
     Failure {
@@ -206,49 +195,9 @@ pub fn reduce(state: &mut RuntimeState, event: RuntimeEvent) -> Vec<RuntimeEffec
             if request_id != state.ports_request {
                 return Vec::new();
             }
-            state.ports = match outcome {
-                PortsOutcome::Success { listeners } => Observation::Success {
-                    value: listeners,
-                    observed_at,
-                },
-                PortsOutcome::Partial { listeners, issues } => Observation::Partial {
-                    value: listeners,
-                    observed_at,
-                    issues,
-                },
-                PortsOutcome::Failure { issues } => {
-                    stale_or_failure(&state.ports, observed_at, issues)
-                }
-            };
+            state.ports = apply_ports_outcome(&state.ports, outcome, observed_at);
             Vec::new()
         }
-    }
-}
-
-fn stale_or_failure(
-    previous: &Observation<Vec<Listener>>,
-    failed_at: SystemTime,
-    issues: Vec<IssueDetail>,
-) -> Observation<Vec<Listener>> {
-    match previous {
-        Observation::Success { value, observed_at }
-        | Observation::Partial {
-            value, observed_at, ..
-        }
-        | Observation::Stale {
-            value,
-            last_success_at: observed_at,
-            ..
-        } => Observation::Stale {
-            value: value.clone(),
-            last_success_at: *observed_at,
-            failed_at,
-            issues,
-        },
-        _ => Observation::Failure {
-            observed_at: failed_at,
-            issues,
-        },
     }
 }
 
