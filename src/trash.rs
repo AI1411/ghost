@@ -75,10 +75,32 @@ fn ownership_and_modes_are_safe(
     if let Some(boundary) = project_boundary {
         paths.push(boundary);
     }
-    paths.into_iter().all(|path| {
+    let exact_paths_are_safe = paths.into_iter().all(|path| {
         std::fs::symlink_metadata(path)
             .is_ok_and(|metadata| metadata.uid() == user && metadata.mode() & 0o022 == 0)
-    })
+    });
+    exact_paths_are_safe
+        && parent
+            .ancestors()
+            .all(|ancestor| ancestor_is_safe(ancestor, user))
+}
+
+fn ancestor_is_safe(path: &Path, user: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !metadata.is_dir() {
+        return false;
+    }
+    if metadata.uid() == user {
+        return metadata.mode() & 0o022 == 0;
+    }
+    if metadata.uid() == 0 {
+        return metadata.mode() & 0o022 == 0 || metadata.mode() & 0o1000 != 0;
+    }
+    false
 }
 
 fn supported_local_mount(path: &Path, mount_table: Option<&MountTable>) -> bool {
@@ -606,6 +628,22 @@ mod tests {
             assert!(contents.contains("[Trash Info]\nPath=/"));
             assert!(contents.contains("DeletionDate="));
         }
+    }
+
+    #[test]
+    fn group_writable_ancestors_make_the_environment_unsupported() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let project = root.join("project");
+        let artifact = target(&project);
+        let parent = artifact.parent().unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o770)).unwrap();
+
+        assert!(!ownership_and_modes_are_safe(
+            &artifact,
+            parent,
+            Some(&project),
+        ));
     }
 
     #[test]
