@@ -1,0 +1,20 @@
+[package]
+name = "ghost"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "Inspect development file usage and listening TCP servers"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
+ratatui = "0.29"
+
+[lib]
+name = "ghost"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ghost"
+path = "src/main.rs"
