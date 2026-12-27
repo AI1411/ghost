@@ -47,6 +47,14 @@ jobs:
         if: runner.os == 'macOS'
         run: scripts/probe_trash_macos.sh
 
+      - name: Validate Linux process-stop primitives
+        if: runner.os == 'Linux'
+        run: python3 scripts/probe_process_stop_linux.py
+
+      - name: Validate macOS process-stop primitives
+        if: runner.os == 'macOS'
+        run: python3 scripts/probe_process_stop_macos.py
+
       - name: Build optimized binary
         run: cargo build --release --locked
 
