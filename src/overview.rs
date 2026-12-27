@@ -6,6 +6,15 @@ use crate::{
     summary::{summarize_artifacts, CategorySummary, LargestArtifact},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverviewMeasurement {
+    NotStarted,
+    Measuring,
+    Complete,
+    Partial,
+    Failure,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverviewModel {
     pub dev_files: ByteCount,
@@ -30,11 +39,16 @@ impl OverviewModel {
 pub fn build_overview(
     artifacts: &[Artifact],
     ports: &Observation<Vec<Listener>>,
-    scan_final: bool,
+    measurement: OverviewMeasurement,
     requested_category: Option<ArtifactKind>,
     observed_at: SystemTime,
 ) -> OverviewModel {
-    let dev_files = ByteCount::total(artifacts.iter().map(|artifact| artifact.size));
+    let measured_total = ByteCount::total(artifacts.iter().map(|artifact| artifact.size));
+    let dev_files = match measurement {
+        OverviewMeasurement::NotStarted | OverviewMeasurement::Failure => ByteCount::Unknown,
+        OverviewMeasurement::Measuring | OverviewMeasurement::Complete => measured_total,
+        OverviewMeasurement::Partial => lower_bound_only(measured_total),
+    };
     let categories = summarize_artifacts(artifacts, observed_at);
     let selected_category = requested_category
         .filter(|requested| {
@@ -71,7 +85,15 @@ pub fn build_overview(
         ports_stale,
         categories,
         selected_category,
-        proportions_visible: scan_final && matches!(dev_files, ByteCount::Exact(_)),
+        proportions_visible: measurement == OverviewMeasurement::Complete
+            && matches!(dev_files, ByteCount::Exact(_)),
+    }
+}
+
+fn lower_bound_only(count: ByteCount) -> ByteCount {
+    match count {
+        ByteCount::Exact(bytes) | ByteCount::AtLeast(bytes) => ByteCount::AtLeast(bytes),
+        ByteCount::Unknown => ByteCount::Unknown,
     }
 }
 
@@ -145,7 +167,13 @@ mod tests {
             ),
         ];
 
-        let model = build_overview(&artifacts, &Observation::NotStarted, true, None, NOW);
+        let model = build_overview(
+            &artifacts,
+            &Observation::NotStarted,
+            OverviewMeasurement::Complete,
+            None,
+            NOW,
+        );
 
         assert_eq!(
             model
@@ -172,7 +200,13 @@ mod tests {
             ArtifactKind::Dependencies,
             ByteCount::Exact(1024),
         )];
-        let in_progress = build_overview(&artifacts, &Observation::NotStarted, false, None, NOW);
+        let in_progress = build_overview(
+            &artifacts,
+            &Observation::NotStarted,
+            OverviewMeasurement::Measuring,
+            None,
+            NOW,
+        );
         assert!(!in_progress.proportions_visible);
 
         let unknown = [artifact(
@@ -180,13 +214,25 @@ mod tests {
             ArtifactKind::Dependencies,
             ByteCount::Unknown,
         )];
-        let final_scan = build_overview(&unknown, &Observation::NotStarted, true, None, NOW);
+        let final_scan = build_overview(
+            &unknown,
+            &Observation::NotStarted,
+            OverviewMeasurement::Complete,
+            None,
+            NOW,
+        );
         assert!(!final_scan.proportions_visible);
     }
 
     #[test]
     fn all_zero_categories_remain_visible_and_dependencies_are_initial_selection() {
-        let model = build_overview(&[], &Observation::NotStarted, true, None, NOW);
+        let model = build_overview(
+            &[],
+            &Observation::NotStarted,
+            OverviewMeasurement::Complete,
+            None,
+            NOW,
+        );
 
         assert_eq!(model.categories.len(), 3);
         assert!(model
@@ -199,6 +245,35 @@ mod tests {
     }
 
     #[test]
+    fn partial_results_are_lower_bounds_and_failures_are_unknown() {
+        let artifacts = [artifact(
+            "/deps",
+            ArtifactKind::Dependencies,
+            ByteCount::Exact(1024),
+        )];
+
+        let partial = build_overview(
+            &artifacts,
+            &Observation::NotStarted,
+            OverviewMeasurement::Partial,
+            None,
+            NOW,
+        );
+        assert_eq!(partial.dev_files, ByteCount::AtLeast(1024));
+        assert!(!partial.proportions_visible);
+
+        let failed = build_overview(
+            &[],
+            &Observation::NotStarted,
+            OverviewMeasurement::Failure,
+            None,
+            NOW,
+        );
+        assert_eq!(failed.dev_files, ByteCount::Unknown);
+        assert!(!failed.proportions_visible);
+    }
+
+    #[test]
     fn listener_and_detached_counts_use_current_or_stale_values() {
         let listeners = vec![listener(true), listener(false)];
         let ports = Observation::Stale {
@@ -208,7 +283,7 @@ mod tests {
             issues: Vec::new(),
         };
 
-        let model = build_overview(&[], &ports, true, None, NOW);
+        let model = build_overview(&[], &ports, OverviewMeasurement::Complete, None, NOW);
 
         assert_eq!(model.listener_count, Some(2));
         assert_eq!(model.detached_count, Some(1));

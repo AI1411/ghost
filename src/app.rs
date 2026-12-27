@@ -4,7 +4,7 @@ use crate::{
     correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
     domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
-    overview::{build_overview, OverviewModel},
+    overview::{build_overview, OverviewMeasurement, OverviewModel},
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     signals::{evaluate_artifact_signals, ArtifactSignals},
@@ -283,16 +283,18 @@ impl AppController {
 
     pub fn snapshot(&self) -> RenderSnapshot {
         let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
-        let scan_final = matches!(
-            self.runtime.disk.status,
-            crate::runtime::DiskScanStatus::Success { .. }
-                | crate::runtime::DiskScanStatus::Partial { .. }
-        );
+        let measurement = match self.runtime.disk.status {
+            crate::runtime::DiskScanStatus::NotStarted => OverviewMeasurement::NotStarted,
+            crate::runtime::DiskScanStatus::InProgress => OverviewMeasurement::Measuring,
+            crate::runtime::DiskScanStatus::Success { .. } => OverviewMeasurement::Complete,
+            crate::runtime::DiskScanStatus::Partial { .. } => OverviewMeasurement::Partial,
+            crate::runtime::DiskScanStatus::Failure { .. } => OverviewMeasurement::Failure,
+        };
         let observed_at = SystemTime::now();
         let overview = build_overview(
             &artifacts,
             &self.runtime.ports,
-            scan_final,
+            measurement,
             self.interaction.selected_category,
             observed_at,
         );
