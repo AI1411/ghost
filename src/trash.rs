@@ -130,8 +130,7 @@ fn linux_home_trash_matches_device(path: &Path) -> bool {
         match std::fs::symlink_metadata(component) {
             Ok(metadata)
                 if metadata.file_type().is_symlink()
-                    || !metadata.is_dir()
-                    || metadata.uid() != user =>
+                    || !linux_private_directory_metadata(&metadata, user) =>
             {
                 return false;
             }
@@ -178,6 +177,49 @@ fn linux_rename_noreplace_supported() -> bool {
         let error = std::io::Error::last_os_error().raw_os_error();
         !matches!(error, Some(libc::ENOSYS) | Some(libc::EINVAL))
     })
+}
+
+#[cfg(target_os = "linux")]
+fn linux_private_directory_metadata(metadata: &std::fs::Metadata, user: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    metadata.is_dir() && metadata.uid() == user && metadata.mode() & 0o077 == 0
+}
+
+#[cfg(target_os = "linux")]
+fn linux_prepare_private_directory(path: &Path, user: u32) -> Result<(), TrashMoveError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if linux_private_directory_metadata(&metadata, user) => Ok(()),
+        Ok(_) => Err(TrashMoveError::Unsupported(format!(
+            "trash component is not a private directory: {}",
+            path.display()
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::create_dir(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return linux_prepare_private_directory(path, user);
+                }
+                Err(error) => {
+                    return Err(TrashMoveError::Unsupported(format!(
+                        "trash directory cannot be created: {error}"
+                    )));
+                }
+            }
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(
+                |error| {
+                    TrashMoveError::Unsupported(format!(
+                        "trash directory permissions cannot be set: {error}"
+                    ))
+                },
+            )
+        }
+        Err(error) => Err(TrashMoveError::Unsupported(format!(
+            "trash component is unavailable: {error}"
+        ))),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -231,27 +273,12 @@ fn linux_move_to_trash(path: &Path) -> Result<PathBuf, TrashMoveError> {
     let trash = data_home.join("Trash");
     let files = trash.join("files");
     let info = trash.join("info");
-    std::fs::create_dir_all(&files).map_err(|error| {
-        TrashMoveError::Unsupported(format!("trash files directory is unavailable: {error}"))
+    std::fs::create_dir_all(&data_home).map_err(|error| {
+        TrashMoveError::Unsupported(format!("XDG data home is unavailable: {error}"))
     })?;
-    std::fs::create_dir_all(&info).map_err(|error| {
-        TrashMoveError::Unsupported(format!("trash info directory is unavailable: {error}"))
-    })?;
+    let user = unsafe { libc::geteuid() };
     for component in [&trash, &files, &info] {
-        let metadata = std::fs::symlink_metadata(component).map_err(|error| {
-            TrashMoveError::Unsupported(format!("trash component is unavailable: {error}"))
-        })?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(TrashMoveError::Unsupported(format!(
-                "trash component is not a real directory: {}",
-                component.display()
-            )));
-        }
-        if metadata.uid() != unsafe { libc::geteuid() } {
-            return Err(TrashMoveError::Unsupported(
-                "trash directory is owned by another user".to_string(),
-            ));
-        }
+        linux_prepare_private_directory(component, user)?;
     }
 
     let target_metadata = std::fs::symlink_metadata(path).map_err(|error| {
@@ -562,6 +589,16 @@ mod tests {
             "x"
         );
         let info = root.join("xdg/Trash/info");
+        for directory in [
+            root.join("xdg/Trash"),
+            root.join("xdg/Trash/files"),
+            info.clone(),
+        ] {
+            assert_eq!(
+                std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
         for destination in [first_move.destination, second_move.destination] {
             let mut info_name = destination.file_name().unwrap().to_os_string();
             info_name.push(".trashinfo");
