@@ -145,6 +145,12 @@ fn linux_home_trash_matches_device(path: &Path) -> bool {
         return false;
     };
     let user = unsafe { libc::geteuid() };
+    if !home
+        .ancestors()
+        .all(|ancestor| ancestor_is_safe(ancestor, user))
+    {
+        return false;
+    }
     let trash = home.join("Trash");
     let protected = linux_trash_has_private_boundary(&trash, user);
     for component in [&trash, &trash.join("files"), &trash.join("info")] {
@@ -257,6 +263,15 @@ fn linux_prepare_trash_directory(
 }
 
 #[cfg(target_os = "linux")]
+fn linux_existing_ancestors_are_safe(path: &Path, user: u32) -> bool {
+    nearest_existing_metadata(path).is_some_and(|(nearest, _)| {
+        nearest
+            .ancestors()
+            .all(|ancestor| ancestor_is_safe(ancestor, user))
+    })
+}
+
+#[cfg(target_os = "linux")]
 fn nearest_existing_metadata(path: &Path) -> Option<(&Path, std::fs::Metadata)> {
     path.ancestors().find_map(|ancestor| {
         std::fs::symlink_metadata(ancestor)
@@ -267,12 +282,32 @@ fn nearest_existing_metadata(path: &Path) -> Option<(&Path, std::fs::Metadata)> 
 
 #[cfg(target_os = "linux")]
 fn linux_xdg_data_home() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
-        if path.is_absolute() {
-            return Some(path);
+    let configured = match std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        Some(path) if path.is_absolute() => path,
+        _ => std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))?,
+    };
+    linux_resolve_existing_prefix(&configured)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_resolve_existing_prefix(path: &Path) -> Option<PathBuf> {
+    let mut missing = Vec::new();
+    for ancestor in path.ancestors() {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                let mut resolved = ancestor.canonicalize().ok()?;
+                for component in missing.iter().rev() {
+                    resolved.push(component);
+                }
+                return Some(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(ancestor.file_name()?.to_os_string());
+            }
+            Err(_) => return None,
         }
     }
-    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+    None
 }
 
 #[cfg(target_os = "linux")]
@@ -304,13 +339,18 @@ fn linux_move_to_trash(path: &Path) -> Result<PathBuf, TrashMoveError> {
             "XDG_DATA_HOME or HOME is unavailable".to_string(),
         ));
     };
+    let user = unsafe { libc::geteuid() };
+    if !linux_existing_ancestors_are_safe(&data_home, user) {
+        return Err(TrashMoveError::Unsupported(
+            "trash path has an unsafe shared ancestor".to_string(),
+        ));
+    }
     let trash = data_home.join("Trash");
     let files = trash.join("files");
     let info = trash.join("info");
     std::fs::create_dir_all(&data_home).map_err(|error| {
         TrashMoveError::Unsupported(format!("XDG data home is unavailable: {error}"))
     })?;
-    let user = unsafe { libc::geteuid() };
     let protected = linux_trash_has_private_boundary(&trash, user);
     for component in [&trash, &files, &info] {
         linux_prepare_trash_directory(component, user, protected)?;
@@ -673,6 +713,36 @@ mod tests {
 
         assert!(moved.destination.join("index.js").is_file());
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn linux_trash_symlinked_to_a_public_area_is_rejected() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let public = std::env::temp_dir().join(format!("ghost-c05-public-{}", std::process::id()));
+        std::fs::create_dir(&public).unwrap();
+        for directory in [
+            public.join("Trash"),
+            public.join("Trash/files"),
+            public.join("Trash/info"),
+        ] {
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let xdg_link = root.join("xdg-link");
+        std::os::unix::fs::symlink(&public, &xdg_link).unwrap();
+        let _xdg = XdgGuard::set(&xdg_link);
+        let target = target(&root.join("project"));
+        let identity = file_identity(&target).unwrap();
+
+        let result = move_to_trash(&target, identity);
+
+        assert!(matches!(result, Err(TrashMoveError::Unsupported(_))));
+        assert!(target.is_dir());
+        std::fs::remove_dir_all(&public).unwrap();
     }
 
     #[test]
