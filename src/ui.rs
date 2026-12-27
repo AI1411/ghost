@@ -37,6 +37,14 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         }
         DiskScanStatus::Failure { issues, .. } => format!("disk: failed ({} issues)", issues.len()),
     };
+    let volume = snapshot.volume.as_ref().map(|usage| {
+        format!(
+            "volume: {} used / {} total, {} available",
+            format_byte_count(usage.used),
+            format_byte_count(usage.total),
+            format_byte_count(usage.available)
+        )
+    });
     let ports = match &snapshot.ports {
         Observation::NotStarted => "ports: not started".to_string(),
         Observation::InProgress => "ports: scanning".to_string(),
@@ -53,6 +61,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
             snapshot.interaction.tab, snapshot.interaction.search
         )),
         Line::from(disk),
+        Line::from(volume.unwrap_or_else(|| "volume: unknown".to_string())),
         Line::from(ports),
         Line::from(""),
     ];

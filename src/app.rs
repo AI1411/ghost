@@ -7,6 +7,7 @@ use crate::{
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     signals::{evaluate_artifact_signals, ArtifactSignals},
+    volume::VolumeUsage,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub struct RenderSnapshot {
     pub disk_target_count: usize,
     pub measured_bytes: ByteCount,
     pub ports: Observation<Vec<Listener>>,
+    pub volume: Option<VolumeUsage>,
     pub artifacts: Vec<ArtifactPresentation>,
 }
 
@@ -82,6 +84,7 @@ pub struct AppController {
     pub runtime: RuntimeState,
     pub ports_scheduler: PortsPollController,
     artifacts_in_generation: Vec<Artifact>,
+    volume: Option<VolumeUsage>,
     interaction: InteractionState,
     quitting: bool,
 }
@@ -92,6 +95,7 @@ impl AppController {
             runtime: RuntimeState::new(),
             ports_scheduler: PortsPollController::new(),
             artifacts_in_generation: Vec::new(),
+            volume: None,
             interaction: InteractionState::default(),
             quitting: false,
         }
@@ -126,6 +130,7 @@ impl AppController {
             }
             AppInput::Rescan => {
                 self.artifacts_in_generation.clear();
+                self.volume = None;
                 self.ports_scheduler.scan_started(now_ms);
                 let effects = reduce(&mut self.runtime, RuntimeEvent::RescanRequested);
                 let mut actions: Vec<_> = effects.into_iter().filter_map(effect_action).collect();
@@ -168,7 +173,12 @@ impl AppController {
                 }
                 None
             }
-            DiskWorkerEvent::Volume { .. } => None,
+            DiskWorkerEvent::Volume { generation, usage } => {
+                if generation == self.runtime.disk_generation {
+                    self.volume = Some(usage);
+                }
+                None
+            }
             DiskWorkerEvent::Completed {
                 generation,
                 completion,
@@ -268,6 +278,7 @@ impl AppController {
             disk_target_count: self.runtime.disk.target_count,
             measured_bytes: self.runtime.disk.measured_bytes,
             ports: self.runtime.ports.clone(),
+            volume: self.volume.clone(),
             artifacts,
         }
     }
@@ -424,6 +435,15 @@ mod tests {
             generation: 1,
             artifact,
         });
+        app.handle_disk_event(DiskWorkerEvent::Volume {
+            generation: 1,
+            usage: VolumeUsage {
+                total: ByteCount::Exact(100),
+                used: ByteCount::Exact(40),
+                available: ByteCount::Exact(60),
+                issues: Vec::new(),
+            },
+        });
         app.handle_disk_event(DiskWorkerEvent::Completed {
             generation: 1,
             completion: DiskWorkerCompletion::Success,
@@ -438,6 +458,10 @@ mod tests {
 
         let snapshot = app.snapshot();
         assert!(matches!(snapshot.disk, DiskScanStatus::Success { .. }));
+        assert_eq!(
+            snapshot.volume.as_ref().unwrap().available,
+            ByteCount::Exact(60)
+        );
         assert_eq!(snapshot.artifacts.len(), 1);
         assert!(snapshot.artifacts[0].live);
         assert!(snapshot.artifacts[0].signals.old.is_some());
