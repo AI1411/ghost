@@ -13,10 +13,11 @@ use crate::{
     cache::CachePlatform,
     cli::ScanRequest,
     disk_worker::{spawn_disk_worker, DiskWorkerHandle, DiskWorkerPlan},
+    domain::{IssueCause, IssueDetail, IssueSource, IssueSubject},
     platform::system_mount_table,
     ports_poll::PortsOutcome,
     ports_scan::scan_ports_once,
-    scope::resolve_scope,
+    scope::{resolve_scope, RejectedRoot, RootRejectionReason},
     terminal::{CrosstermTerminalOps, TerminalGuard},
     ui::render_app,
 };
@@ -28,12 +29,14 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
         .unwrap_or_else(|| cwd.clone());
     let scope = resolve_scope(&request, &cwd, &home);
     let mount_table = system_mount_table().ok().map(|report| report.table);
+    let initial_issues = scope.rejected.iter().map(scope_issue).collect();
     let plan = DiskWorkerPlan {
         roots: scope.roots,
         home,
         trash_paths: default_trash_paths(),
         cache_platform: CachePlatform::current(),
         mount_table,
+        initial_issues,
     };
 
     let _guard = TerminalGuard::acquire(CrosstermTerminalOps::new())?;
@@ -125,6 +128,29 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
 
     disk_worker.cancel_active();
     Ok(())
+}
+
+fn scope_issue(rejected: &RejectedRoot) -> IssueDetail {
+    IssueDetail {
+        source: IssueSource::Scope,
+        operation: "resolve scan root".to_string(),
+        subject: IssueSubject::Path(rejected.resolved.clone()),
+        cause: match &rejected.reason {
+            RootRejectionReason::Missing => IssueCause::NotFound,
+            RootRejectionReason::Empty
+            | RootRejectionReason::NotDirectory
+            | RootRejectionReason::ContainsLink => IssueCause::InvalidData,
+            RootRejectionReason::Inaccessible(kind)
+                if *kind == std::io::ErrorKind::PermissionDenied =>
+            {
+                IssueCause::PermissionDenied
+            }
+            RootRejectionReason::Inaccessible(kind) => {
+                IssueCause::Other(format!("inaccessible path: {kind:?}"))
+            }
+        },
+        impact: "this scan root was not scanned".to_string(),
+    }
 }
 
 fn default_trash_paths() -> Vec<PathBuf> {

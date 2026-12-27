@@ -197,6 +197,7 @@ pub struct DiskWorkerPlan {
     pub trash_paths: Vec<PathBuf>,
     pub cache_platform: CachePlatform,
     pub mount_table: Option<MountTable>,
+    pub initial_issues: Vec<IssueDetail>,
 }
 
 pub struct DiskWorkerHandle {
@@ -258,7 +259,7 @@ fn run_disk_worker(
         trash_paths: plan.trash_paths.clone(),
         mount_table: plan.mount_table.clone(),
     };
-    let mut issues = Vec::new();
+    let mut issues = plan.initial_issues.clone();
     let mut inputs = Vec::new();
     let mut measured_bytes = ByteCount::ZERO;
 
@@ -492,6 +493,7 @@ mod tests {
                 trash_paths: vec![self.home.join(".Trash")],
                 cache_platform: CachePlatform::current(),
                 mount_table: None,
+                initial_issues: Vec::new(),
             }
         }
     }
