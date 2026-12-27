@@ -13,8 +13,11 @@ fn main() {
         LaunchPlan::ShowHelp => {
             println!("{}", Cli::command().render_long_help());
         }
-        LaunchPlan::Run(_request) => {
-            eprintln!("ghost is not implemented yet");
+        LaunchPlan::Run(request) => {
+            if let Err(error) = ghost::app_runner::run_app(request) {
+                eprintln!("ghost failed: {error}");
+                std::process::exit(1);
+            }
         }
     }
 }

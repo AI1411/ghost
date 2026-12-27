@@ -1,0 +1,485 @@
+use std::time::SystemTime;
+
+use crate::{
+    correlation::build_correlation_index,
+    disk_worker::DiskWorkerEvent,
+    domain::{Artifact, ByteCount, Completeness, Listener, Observation},
+    ports_poll::{PortsOutcome, PortsPollController},
+    runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
+    signals::{evaluate_artifact_signals, ArtifactSignals},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppInput {
+    Quit,
+    Rescan,
+    NextTab,
+    SearchChar(char),
+    SearchBackspace,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppTab {
+    Overview,
+    Storage,
+    Ports,
+}
+
+impl AppTab {
+    fn next(self) -> Self {
+        match self {
+            Self::Overview => Self::Storage,
+            Self::Storage => Self::Ports,
+            Self::Ports => Self::Overview,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InteractionState {
+    pub tab: AppTab,
+    pub search: String,
+}
+
+impl Default for AppTab {
+    fn default() -> Self {
+        Self::Overview
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactPresentation {
+    pub artifact: Artifact,
+    pub live: bool,
+    pub signals: ArtifactSignals,
+    pub size_partial: bool,
+    pub time_partial: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderSnapshot {
+    pub interaction: InteractionState,
+    pub disk: crate::runtime::DiskScanStatus,
+    pub disk_target_count: usize,
+    pub measured_bytes: ByteCount,
+    pub ports: Observation<Vec<Listener>>,
+    pub artifacts: Vec<ArtifactPresentation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppAction {
+    Render(Box<RenderSnapshot>),
+    StartDiskScan { generation: u64 },
+    CancelDiskScan { generation: u64 },
+    StartPortsScan { request_id: u64 },
+    CancelPortsScan { request_id: u64 },
+    Stop,
+}
+
+#[derive(Debug)]
+pub struct AppController {
+    pub runtime: RuntimeState,
+    pub ports_scheduler: PortsPollController,
+    artifacts_in_generation: Vec<Artifact>,
+    interaction: InteractionState,
+    quitting: bool,
+}
+
+impl AppController {
+    pub fn new() -> Self {
+        Self {
+            runtime: RuntimeState::new(),
+            ports_scheduler: PortsPollController::new(),
+            artifacts_in_generation: Vec::new(),
+            interaction: InteractionState::default(),
+            quitting: false,
+        }
+    }
+
+    pub fn startup(&mut self) -> Vec<AppAction> {
+        let effects = reduce(&mut self.runtime, RuntimeEvent::Start);
+        self.ports_scheduler.scan_started(0);
+        let mut actions = vec![AppAction::Render(Box::new(self.snapshot()))];
+        actions.extend(effects.into_iter().filter_map(effect_action));
+        actions
+    }
+
+    pub fn handle_input(&mut self, input: AppInput, now_ms: u64) -> Vec<AppAction> {
+        match input {
+            AppInput::Quit => {
+                self.quitting = true;
+                let mut actions = vec![
+                    AppAction::CancelDiskScan {
+                        generation: self.runtime.disk_generation,
+                    },
+                    AppAction::CancelPortsScan {
+                        request_id: self.runtime.ports_request,
+                    },
+                    AppAction::Stop,
+                ];
+                actions.retain(|action| {
+                    !matches!(action, AppAction::CancelDiskScan { generation: 0 })
+                        && !matches!(action, AppAction::CancelPortsScan { request_id: 0 })
+                });
+                actions
+            }
+            AppInput::Rescan => {
+                self.artifacts_in_generation.clear();
+                self.ports_scheduler.scan_started(now_ms);
+                let effects = reduce(&mut self.runtime, RuntimeEvent::RescanRequested);
+                let mut actions: Vec<_> = effects.into_iter().filter_map(effect_action).collect();
+                actions.push(AppAction::Render(Box::new(self.snapshot())));
+                actions
+            }
+            AppInput::NextTab => {
+                self.interaction.tab = self.interaction.tab.next();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::SearchChar(character) => {
+                self.interaction.search.push(character);
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::SearchBackspace => {
+                self.interaction.search.pop();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::Other => Vec::new(),
+        }
+    }
+
+    pub fn handle_disk_event(&mut self, event: DiskWorkerEvent) -> Vec<AppAction> {
+        let runtime_event = match event {
+            DiskWorkerEvent::Progress {
+                generation,
+                target_count,
+                measured_bytes,
+            } => Some(RuntimeEvent::DiskProgress {
+                generation,
+                target_count,
+                measured_bytes,
+            }),
+            DiskWorkerEvent::Artifact {
+                generation,
+                artifact,
+            } => {
+                if generation == self.runtime.disk_generation {
+                    self.artifacts_in_generation.push(artifact);
+                }
+                None
+            }
+            DiskWorkerEvent::Volume { .. } => None,
+            DiskWorkerEvent::Completed {
+                generation,
+                completion,
+            } => {
+                if generation != self.runtime.disk_generation {
+                    None
+                } else {
+                    let artifacts = std::mem::take(&mut self.artifacts_in_generation);
+                    let completion = match completion {
+                        crate::disk_worker::DiskWorkerCompletion::Success => {
+                            DiskCompletion::Success { artifacts }
+                        }
+                        crate::disk_worker::DiskWorkerCompletion::Partial { issues } => {
+                            DiskCompletion::Partial { artifacts, issues }
+                        }
+                        crate::disk_worker::DiskWorkerCompletion::Failure { issues } => {
+                            DiskCompletion::Failure { issues }
+                        }
+                    };
+                    Some(RuntimeEvent::DiskCompleted {
+                        generation,
+                        completion,
+                        observed_at: SystemTime::now(),
+                    })
+                }
+            }
+        };
+
+        if let Some(event) = runtime_event {
+            reduce(&mut self.runtime, event);
+        }
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
+    pub fn handle_ports_result(
+        &mut self,
+        request_id: u64,
+        outcome: PortsOutcome,
+        observed_at: SystemTime,
+    ) -> Vec<AppAction> {
+        if request_id == self.runtime.ports_request {
+            self.ports_scheduler.complete_scan();
+        }
+        reduce(
+            &mut self.runtime,
+            RuntimeEvent::PortsCompleted {
+                request_id,
+                outcome,
+                observed_at,
+            },
+        );
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
+    pub fn handle_tick(&mut self, now_ms: u64) -> Vec<AppAction> {
+        if self.quitting {
+            return Vec::new();
+        }
+        if self.ports_scheduler.poll(now_ms).is_some() {
+            return vec![AppAction::StartPortsScan {
+                request_id: self.runtime.ports_request,
+            }];
+        }
+        Vec::new()
+    }
+
+    pub fn snapshot(&self) -> RenderSnapshot {
+        let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+        let current_listeners = match &self.runtime.ports {
+            Observation::Success { value, .. } | Observation::Partial { value, .. } => {
+                value.as_slice()
+            }
+            _ => &[],
+        };
+        let correlation = build_correlation_index(&artifacts, current_listeners);
+        let observed_at = SystemTime::now();
+        let artifacts = artifacts
+            .into_iter()
+            .map(|artifact| {
+                let live = correlation.is_live(&artifact.path);
+                let signals = evaluate_artifact_signals(&artifact, observed_at);
+                let size_partial = !matches!(artifact.size, ByteCount::Exact(_));
+                let time_partial = artifact.latest_modified.completeness == Completeness::Partial;
+                ArtifactPresentation {
+                    artifact,
+                    live,
+                    signals,
+                    size_partial,
+                    time_partial,
+                }
+            })
+            .collect();
+
+        RenderSnapshot {
+            interaction: self.interaction.clone(),
+            disk: self.runtime.disk.status.clone(),
+            disk_target_count: self.runtime.disk.target_count,
+            measured_bytes: self.runtime.disk.measured_bytes,
+            ports: self.runtime.ports.clone(),
+            artifacts,
+        }
+    }
+}
+
+impl Default for AppController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<Artifact> {
+    match &runtime.disk.status {
+        crate::runtime::DiskScanStatus::Success { artifacts, .. }
+        | crate::runtime::DiskScanStatus::Partial { artifacts, .. } => artifacts.clone(),
+        crate::runtime::DiskScanStatus::InProgress => in_generation.to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn effect_action(effect: RuntimeEffect) -> Option<AppAction> {
+    match effect {
+        RuntimeEffect::StartDiskScan { generation } => {
+            Some(AppAction::StartDiskScan { generation })
+        }
+        RuntimeEffect::CancelDiskScan { generation } => {
+            Some(AppAction::CancelDiskScan { generation })
+        }
+        RuntimeEffect::StartPortsRefresh { request_id } => {
+            Some(AppAction::StartPortsScan { request_id })
+        }
+        RuntimeEffect::CancelPortsRefresh { request_id } => {
+            Some(AppAction::CancelPortsScan { request_id })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
+
+    use crate::{
+        disk_worker::DiskWorkerCompletion,
+        domain::{
+            AddressFamily, ArtifactKind, DetectionReason, EndpointKey, IssueCause, IssueDetail,
+            IssueSource, IssueSubject, Measurement,
+        },
+        runtime::DiskScanStatus,
+        signals::{LARGE_THRESHOLD_BYTES, OLD_THRESHOLD_SECONDS},
+    };
+
+    use super::*;
+    use std::time::Duration;
+
+    const T0: SystemTime = UNIX_EPOCH;
+
+    fn artifact(path: &str, boundary: Option<&str>, size: ByteCount, age: u64) -> Artifact {
+        Artifact {
+            path: PathBuf::from(path),
+            kind: ArtifactKind::Dependencies,
+            detection_reason: DetectionReason::NodeModulesWithPackageJson,
+            size,
+            latest_modified: Measurement::complete(SystemTime::now() - Duration::from_secs(age)),
+            shared_files: false,
+            project_boundary: boundary.map(PathBuf::from),
+        }
+    }
+
+    fn listener(port: u16, boundary: Option<&str>) -> Listener {
+        Listener {
+            key: EndpointKey {
+                pid: 1,
+                start_token: "start".to_string(),
+                address_family: AddressFamily::Ipv4,
+                address: IpAddr::from([127, 0, 0, 1]),
+                scope_id: None,
+                port,
+            },
+            owner_uid: None,
+            process_name: None,
+            working_directory: Measurement::unknown(),
+            project_boundary: boundary.map(PathBuf::from),
+            started_at: Measurement::unknown(),
+            has_controlling_terminal: Some(true),
+        }
+    }
+
+    #[test]
+    fn startup_renders_before_starting_measurements() {
+        let mut app = AppController::new();
+        let actions = app.startup();
+
+        assert!(matches!(actions[0], AppAction::Render(_)));
+        assert!(actions
+            .iter()
+            .any(|action| matches!(action, AppAction::StartDiskScan { generation: 1 })));
+        assert!(actions
+            .iter()
+            .any(|action| matches!(action, AppAction::StartPortsScan { request_id: 1 })));
+    }
+
+    #[test]
+    fn search_and_tab_input_redraw_without_rescanning() {
+        let mut app = AppController::new();
+        app.startup();
+        let before_generation = app.runtime.disk_generation;
+
+        let search = app.handle_input(AppInput::SearchChar('n'), 0);
+        let tab = app.handle_input(AppInput::NextTab, 0);
+
+        assert!(search
+            .iter()
+            .all(|action| matches!(action, AppAction::Render(_))));
+        assert!(tab
+            .iter()
+            .all(|action| matches!(action, AppAction::Render(_))));
+        assert_eq!(app.runtime.disk_generation, before_generation);
+        assert_eq!(app.interaction.search, "n");
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+    }
+
+    #[test]
+    fn repeated_rescans_cancel_previous_generation_and_start_one_replacement() {
+        let mut app = AppController::new();
+        app.startup();
+
+        let first = app.handle_input(AppInput::Rescan, 0);
+        let second = app.handle_input(AppInput::Rescan, 1);
+
+        assert!(first.contains(&AppAction::CancelDiskScan { generation: 1 }));
+        assert!(first.contains(&AppAction::StartDiskScan { generation: 2 }));
+        assert!(second.contains(&AppAction::CancelDiskScan { generation: 2 }));
+        assert!(second.contains(&AppAction::StartDiskScan { generation: 3 }));
+        assert_eq!(
+            second
+                .iter()
+                .filter(|action| matches!(action, AppAction::StartDiskScan { .. }))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn confirmed_values_are_combined_with_live_old_and_large() {
+        let mut app = AppController::new();
+        app.startup();
+        let artifact = artifact(
+            "/repo/app/node_modules",
+            Some("/repo/app"),
+            ByteCount::Exact(LARGE_THRESHOLD_BYTES),
+            OLD_THRESHOLD_SECONDS,
+        );
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact,
+        });
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![listener(8080, Some("/repo/app"))],
+            },
+            T0,
+        );
+
+        let snapshot = app.snapshot();
+        assert!(matches!(snapshot.disk, DiskScanStatus::Success { .. }));
+        assert_eq!(snapshot.artifacts.len(), 1);
+        assert!(snapshot.artifacts[0].live);
+        assert!(snapshot.artifacts[0].signals.old.is_some());
+        assert!(snapshot.artifacts[0].signals.large.is_some());
+    }
+
+    #[test]
+    fn quit_cancels_active_work_and_stops() {
+        let mut app = AppController::new();
+        app.startup();
+        let actions = app.handle_input(AppInput::Quit, 0);
+
+        assert!(actions.contains(&AppAction::CancelDiskScan { generation: 1 }));
+        assert!(actions.contains(&AppAction::CancelPortsScan { request_id: 1 }));
+        assert_eq!(actions.last(), Some(&AppAction::Stop));
+    }
+
+    #[test]
+    fn disk_partial_does_not_change_ports_state() {
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![listener(8080, None)],
+            },
+            T0,
+        );
+        let before = app.runtime.ports.clone();
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Partial {
+                issues: vec![IssueDetail {
+                    source: IssueSource::Storage,
+                    operation: "test".to_string(),
+                    subject: IssueSubject::System("test"),
+                    cause: IssueCause::PermissionDenied,
+                    impact: "missing data".to_string(),
+                }],
+            },
+        });
+
+        assert_eq!(app.runtime.ports, before);
+    }
+}

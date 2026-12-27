@@ -19,6 +19,7 @@ use crate::{
     },
     measure::{measure_tree_with_registry_and_control, HardlinkRegistry, MeasureConfig},
     platform::MountTable,
+    project::{BoundaryOutcome, ProjectBoundaryFinder},
     scope::ScanRoot,
     volume::{measure_volume, VolumeUsage},
     walk::{walk_root_with_control, WalkConfig},
@@ -87,6 +88,15 @@ impl ScanEventQueue {
                 space: Condvar::new(),
             }),
         }
+    }
+
+    pub fn try_pop(&self) -> Option<DiskWorkerEvent> {
+        let mut state = self.inner.state.lock().unwrap();
+        let event = state.events.pop_front();
+        if event.is_some() {
+            self.inner.space.notify_one();
+        }
+        event
     }
 
     pub fn pop(&self) -> Option<DiskWorkerEvent> {
@@ -199,6 +209,10 @@ impl DiskWorkerHandle {
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
         self.queue.cancel();
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.join.as_ref().is_some_and(|join| join.is_finished())
     }
 
     pub fn join(mut self) {
@@ -320,6 +334,7 @@ fn run_disk_worker(
     });
 
     let mut hardlinks = HardlinkRegistry::new();
+    let mut boundary_finder = ProjectBoundaryFinder::new();
     for candidate in &candidates {
         if is_canceled(&cancel) {
             return;
@@ -343,7 +358,12 @@ fn run_disk_worker(
             size: measured.size,
             latest_modified: measured.latest_modified,
             shared_files: measured.shared_files,
-            project_boundary: None,
+            project_boundary: candidate.path.parent().and_then(|parent| {
+                match boundary_finder.find(parent, plan.mount_table.as_ref()) {
+                    BoundaryOutcome::Found(boundary) => Some(boundary),
+                    BoundaryOutcome::NotFound(_) | BoundaryOutcome::Inconclusive(_) => None,
+                }
+            }),
         };
         measured_bytes = measured_bytes + artifact.size;
         if !queue.send_confirmed(DiskWorkerEvent::Artifact {
@@ -529,6 +549,7 @@ mod tests {
         let worker = spawn_disk_worker(7, fixture.plan(), 16);
         let mut saw_progress = false;
         let mut success = false;
+        let mut saw_project_boundary = false;
         while let Some(event) = worker.queue.pop() {
             match event {
                 DiskWorkerEvent::Progress {
@@ -542,12 +563,16 @@ mod tests {
                 DiskWorkerEvent::Completed { completion, .. } => {
                     success = matches!(completion, DiskWorkerCompletion::Success);
                 }
+                DiskWorkerEvent::Artifact { artifact, .. } => {
+                    saw_project_boundary |= artifact.project_boundary.is_some();
+                }
                 _ => {}
             }
         }
         worker.join();
         assert!(saw_progress);
         assert!(success);
+        assert!(saw_project_boundary);
     }
     #[test]
     fn inaccessible_known_cache_makes_completion_partial() {
