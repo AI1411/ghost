@@ -193,10 +193,9 @@ impl AppController {
                         .interaction
                         .selection_key
                         .as_ref()
-                        .and_then(|key| keys.iter().position(|visible| visible == key));
+                        .and_then(|key| keys.iter().position(|visible| visible == key))
+                        .or(Some(0));
                     let next = match (input, current) {
-                        (AppInput::MoveDown, None) => 0,
-                        (AppInput::MoveUp, None) => keys.len() - 1,
                         (AppInput::MoveDown, Some(index)) => (index + 1).min(keys.len() - 1),
                         (AppInput::MoveUp, Some(index)) => index.saturating_sub(1),
                         _ => unreachable!(),
@@ -795,7 +794,7 @@ mod tests {
             Some(ArtifactKind::BuildOutput)
         );
 
-        app.handle_input(AppInput::MoveDown, 0, 24);
+        app.handle_input(AppInput::MoveUp, 0, 24);
         assert_eq!(
             app.interaction.selection_key,
             Some(artifact_key(std::path::Path::new("/repo/app/target-a")))
