@@ -11,8 +11,9 @@ use ratatui::{
 
 use crate::{
     app::{
-        artifact_key, detail_capacity, list_capacity, listener_key, storage_list_capacity, AppTab,
-        RenderSnapshot,
+        artifact_key, artifact_matches_search, detail_capacity, list_capacity, listener_key,
+        listener_matches_search, overview_search_rows, storage_list_capacity, AppTab,
+        OverviewSearchRow, RenderSnapshot,
     },
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
@@ -69,7 +70,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         String::new(),
     ];
     match snapshot.interaction.tab {
-        AppTab::Overview => lines.extend(overview_text_lines(snapshot, width)),
+        AppTab::Overview => lines.extend(overview_text_lines(snapshot, width, height)),
         AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
         AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
     }
@@ -80,7 +81,10 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     );
 }
 
-fn overview_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
+fn overview_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    if !snapshot.interaction.active_search().is_empty() {
+        return overview_search_lines(snapshot, width, height);
+    }
     let overview = &snapshot.overview;
     let volume = snapshot
         .volume
@@ -154,6 +158,87 @@ fn overview_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
     lines
 }
 
+fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    let rows = overview_search_rows(snapshot);
+    let storage_count = rows
+        .iter()
+        .filter(|row| matches!(row, OverviewSearchRow::Artifact(_)))
+        .count();
+    let port_count = rows.len() - storage_count;
+    let editing = if snapshot.interaction.search_editing {
+        " (editing)"
+    } else {
+        ""
+    };
+    let mut lines = vec![
+        format!(
+            "SEARCH  /{}{editing}",
+            sanitize_text(snapshot.interaction.active_search())
+        ),
+        format!("STORAGE {storage_count}   PORTS {port_count}"),
+    ];
+    if rows.is_empty() {
+        lines.push("no matching results".to_string());
+        return lines;
+    }
+    let selected_key = snapshot
+        .interaction
+        .selection_key
+        .as_ref()
+        .filter(|key| rows.iter().any(|row| row.key() == *key))
+        .cloned()
+        .or_else(|| rows.first().map(|row| row.key().to_string()));
+    let capacity = list_capacity(height);
+    let scroll = snapshot
+        .interaction
+        .scroll
+        .min(rows.len().saturating_sub(1));
+    for row in rows.iter().skip(scroll).take(capacity) {
+        let marker = if Some(row.key()) == selected_key.as_deref() {
+            "›"
+        } else {
+            " "
+        };
+        let text = match row {
+            OverviewSearchRow::Artifact(key) => snapshot
+                .artifacts
+                .iter()
+                .find(|item| artifact_key(&item.artifact.path) == *key)
+                .map(|item| {
+                    format!(
+                        "storage {} {} {}",
+                        category_name(item.artifact.kind),
+                        format_byte_count(item.artifact.size),
+                        sanitize_path_bytes(&item.artifact.path)
+                    )
+                }),
+            OverviewSearchRow::Listener(key) => snapshot.ports.value().and_then(|listeners| {
+                listeners
+                    .iter()
+                    .find(|listener| listener_key(listener) == *key)
+                    .map(|listener| {
+                        format!(
+                            "port {}:{} pid {} {}",
+                            listener.key.address,
+                            listener.key.port,
+                            listener.key.pid,
+                            listener
+                                .process_name
+                                .as_deref()
+                                .map(sanitize_text)
+                                .unwrap_or_else(|| "?".to_string())
+                        )
+                    })
+            }),
+        };
+        if let Some(text) = text {
+            lines.push(truncate_cells(&format!("{marker}{text}"), width));
+        }
+    }
+    lines.push("Enter open detail - Esc clear search".to_string());
+    lines
+}
+
 fn share_display(category_total: ByteCount, dev_files: ByteCount) -> String {
     let (Some(category_bytes), Some(total_bytes)) =
         (category_total.lower_bound(), dev_files.lower_bound())
@@ -191,6 +276,7 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
                 .interaction
                 .storage_kind_filter
                 .is_none_or(|kind| item.artifact.kind == kind)
+                && artifact_matches_search(item, snapshot.interaction.active_search())
         })
         .collect::<Vec<_>>();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
@@ -472,6 +558,7 @@ fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
                 .port_key_filter
                 .as_ref()
                 .is_none_or(|filter| filter.contains(&listener_key(listener)))
+                && listener_matches_search(listener, snapshot.interaction.active_search())
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -717,6 +804,8 @@ mod tests {
             interaction: InteractionState {
                 tab: AppTab::Storage,
                 search: String::new(),
+                search_edit: String::new(),
+                search_editing: false,
                 selected_category: None,
                 storage_kind_filter: None,
                 selection_key: None,
@@ -724,7 +813,7 @@ mod tests {
                 detail_key: None,
                 detail_scroll: 0,
                 port_key_filter: None,
-                ports_return: None,
+                ports_return: Vec::new(),
             },
             disk: DiskScanStatus::NotStarted,
             disk_target_count: 0,
