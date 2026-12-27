@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use crate::{
     app::ArtifactPresentation,
     display::{sanitize_path_bytes, sanitize_text, wrap_cells},
-    domain::{ByteCount, Listener},
+    domain::{ArtifactKind, ByteCount, Listener},
     overview::category_name,
     summary::format_byte_count,
 };
@@ -106,7 +106,11 @@ pub fn port_detail_lines(
 
     let related = artifacts
         .iter()
-        .filter(|item| item.artifact.project_boundary == listener.project_boundary)
+        .filter(|item| {
+            item.artifact.kind != ArtifactKind::ToolCache
+                && listener.project_boundary.is_some()
+                && item.artifact.project_boundary == listener.project_boundary
+        })
         .collect::<Vec<_>>();
     if related.is_empty() {
         push_detail_line(&mut lines, "Related artifacts: none", width);
@@ -227,6 +231,29 @@ mod tests {
         assert!(text.contains("/repo/one/app/node_modules"));
         assert!(text.contains("/repo/one/app/.next"));
         assert!(!text.contains("/repo/two/app/node_modules"));
+    }
+
+    #[test]
+    fn unknown_boundaries_and_common_caches_are_not_related() {
+        let mut unknown_listener = listener("/repo/app");
+        unknown_listener.project_boundary = None;
+        let mut unknown_cache = presentation("/cache/shared", "/repo/app");
+        unknown_cache.artifact.project_boundary = None;
+        unknown_cache.artifact.kind = ArtifactKind::ToolCache;
+        let mut project_cache = presentation("/repo/app/cache", "/repo/app");
+        project_cache.artifact.kind = ArtifactKind::ToolCache;
+
+        let unknown_text = port_detail_lines(&unknown_listener, &[unknown_cache], 100).join(
+            "
+",
+        );
+        assert!(unknown_text.contains("Related artifacts: none"));
+
+        let project_text = port_detail_lines(&listener("/repo/app"), &[project_cache], 100).join(
+            "
+",
+        );
+        assert!(project_text.contains("Related artifacts: none"));
     }
 
     #[test]
