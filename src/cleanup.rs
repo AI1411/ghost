@@ -91,6 +91,15 @@ impl CleanupVerificationReport {
             .filter(|item| item.decision == CleanupDecision::Candidate)
             .count()
     }
+
+    pub fn movable_size(&self) -> ByteCount {
+        ByteCount::total(
+            self.items
+                .iter()
+                .filter(|item| item.decision == CleanupDecision::Candidate)
+                .map(|item| item.selection.size_at_selection),
+        )
+    }
 }
 
 pub fn verify_cleanup_selections(

@@ -13,10 +13,10 @@ use crate::{
     app::{
         artifact_key, artifact_matches_search, artifact_passes_filters, detail_capacity,
         list_capacity, listener_key, listener_matches_search, overview_search_rows,
-        ports_list_capacity, sort_listeners, storage_list_capacity, AppTab, OverviewSearchRow,
-        RenderSnapshot,
+        ports_list_capacity, sort_listeners, storage_list_capacity, AppTab, CleanupReviewFocus,
+        OverviewSearchRow, RenderSnapshot,
     },
-    cleanup::cleanup_candidate,
+    cleanup::{cleanup_candidate, CleanupDecision, CleanupHoldReason},
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
     },
@@ -77,12 +77,17 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
         AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
     }
-    if snapshot.interaction.diagnostics_open {
+    if snapshot.interaction.cleanup_review.is_some() {
+        lines = cleanup_review_text_lines(snapshot, width);
+    } else if snapshot.interaction.diagnostics_open {
         lines = diagnostic_text_lines(snapshot, width);
     } else if snapshot.interaction.help_open {
         lines = help_text_lines();
     }
-    if snapshot.interaction.diagnostics_open || snapshot.interaction.help_open {
+    if snapshot.interaction.cleanup_review.is_some()
+        || snapshot.interaction.diagnostics_open
+        || snapshot.interaction.help_open
+    {
         let visible = detail_capacity(height);
         let max_scroll = lines.len().saturating_sub(visible);
         lines = lines
@@ -335,6 +340,151 @@ pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<Str
         .collect()
 }
 
+pub fn cleanup_review_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
+    let Some(review) = snapshot.interaction.cleanup_review.as_ref() else {
+        return Vec::new();
+    };
+    let report = &review.report;
+    let movable_count = report.movable_count();
+    let hold_count = report.items.len().saturating_sub(movable_count);
+    let mut lines = vec![
+        "REVIEW / Move to Trash".to_string(),
+        format!(
+            "{} selected - {} movable - {} on hold",
+            report.items.len(),
+            movable_count,
+            hold_count
+        ),
+        format!(
+            "{} will move to Trash. Free space may stay the same until Trash is emptied.",
+            format_byte_count(report.movable_size())
+        ),
+    ];
+    if snapshot.cleanup_review_stale {
+        lines.push("WARNING confirmation is stale because targets or listeners changed; press c to verify again".to_string());
+    }
+    lines.push(String::new());
+
+    for item in &report.items {
+        let selected = &item.selection;
+        match &item.decision {
+            CleanupDecision::Candidate => {
+                lines.push(format!(
+                    "MOVE {}  {}",
+                    sanitize_path_bytes(&selected.path),
+                    format_byte_count(selected.size_at_selection)
+                ));
+                lines.push(format!("  {}", cleanup_impact(selected.kind)));
+            }
+            CleanupDecision::Hold(reason) => {
+                lines.push(format!(
+                    "HOLD {}  {}",
+                    sanitize_path_bytes(&selected.path),
+                    format_byte_count(selected.size_at_selection)
+                ));
+                lines.push(format!("  {}", cleanup_hold_reason(reason)));
+            }
+        }
+    }
+
+    lines.push(String::new());
+    lines.push("Before you continue".to_string());
+    lines.push("Check for running builds. No process will be stopped.".to_string());
+    let cancel_marker = if review.focus == CleanupReviewFocus::Cancel {
+        "›"
+    } else {
+        " "
+    };
+    let confirm_marker = if review.focus == CleanupReviewFocus::Confirm {
+        "›"
+    } else {
+        " "
+    };
+    let confirm_label = if snapshot.cleanup_review_stale {
+        "Move unavailable - verify again".to_string()
+    } else if movable_count == 0 {
+        "Move unavailable - all selected items are on hold".to_string()
+    } else {
+        format!(
+            "Move {} {} to Trash",
+            movable_count,
+            if movable_count == 1 {
+                "folder"
+            } else {
+                "folders"
+            }
+        )
+    };
+    lines.push(format!(
+        "{cancel_marker} Cancel    {confirm_marker} {confirm_label}"
+    ));
+    lines.push("Left/Right choose - Enter confirm choice - Esc back - c verify again".to_string());
+
+    lines
+        .into_iter()
+        .flat_map(|line| wrap_cells(&line, width))
+        .collect()
+}
+
+fn cleanup_impact(kind: crate::domain::ArtifactKind) -> &'static str {
+    match kind {
+        crate::domain::ArtifactKind::Dependencies => {
+            "Dependencies must be reinstalled before the next build."
+        }
+        crate::domain::ArtifactKind::BuildOutput => {
+            "Build output will be rebuilt by the next build."
+        }
+        crate::domain::ArtifactKind::ToolCache => "Tool caches are not cleanup targets.",
+    }
+}
+
+fn cleanup_hold_reason(reason: &CleanupHoldReason) -> String {
+    match reason {
+        CleanupHoldReason::Missing(path) => {
+            format!(
+                "The target or a parent is missing: {}",
+                sanitize_path_bytes(path)
+            )
+        }
+        CleanupHoldReason::Symlink(path) => {
+            format!(
+                "A link appeared in the target path: {}",
+                sanitize_path_bytes(path)
+            )
+        }
+        CleanupHoldReason::Inaccessible { path, kind } => format!(
+            "The target cannot be inspected at {} ({kind:?})",
+            sanitize_path_bytes(path)
+        ),
+        CleanupHoldReason::PermissionDenied(path) => format!(
+            "Permission is insufficient to move the target from {}",
+            sanitize_path_bytes(path)
+        ),
+        CleanupHoldReason::IdentityUnknown => {
+            "The target identity recorded at selection cannot be verified".to_string()
+        }
+        CleanupHoldReason::Replaced => {
+            "The target or its parent was replaced after selection".to_string()
+        }
+        CleanupHoldReason::ClassificationChanged => {
+            "The target type or detection evidence changed after selection".to_string()
+        }
+        CleanupHoldReason::ClassificationUnknown => {
+            "The target type cannot be determined now".to_string()
+        }
+        CleanupHoldReason::BoundaryChanged => {
+            "The project boundary changed after selection".to_string()
+        }
+        CleanupHoldReason::BoundaryUnknown => {
+            "The project boundary cannot be determined now".to_string()
+        }
+        CleanupHoldReason::PortsUnavailable => {
+            "The latest listener state is unavailable or incomplete".to_string()
+        }
+        CleanupHoldReason::Live => "A new listener was detected after selection".to_string(),
+    }
+}
+
 pub fn help_text_lines() -> Vec<String> {
     vec![
         "HELP".to_string(),
@@ -350,6 +500,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  f edit Storage kind/state filters".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
         "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
+        "  c review selected cleanup targets; Cancel is selected first".to_string(),
         "  p jump from an artifact to its related listeners".to_string(),
         "  i show scan scope, failures, times, and recovery guidance".to_string(),
         "  ? show this help".to_string(),
@@ -635,7 +786,7 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
             lines.push(format!("... {remaining} more (PageDown)"));
         }
         lines.push(format!(
-            "sort: {} - f filter - s sort - Space select",
+            "sort: {} - f filter - s sort - Space select - c review",
             match snapshot.interaction.storage_sort {
                 crate::app::StorageSort::SizeDescending => "size desc",
                 crate::app::StorageSort::Oldest => "oldest",
@@ -1463,6 +1614,7 @@ mod tests {
                 port_key_filter: None,
                 ports_return: Vec::new(),
                 cleanup_selections: Vec::new(),
+                cleanup_review: None,
             },
             disk: DiskScanStatus::NotStarted,
             disk_target_count: 0,
@@ -1479,6 +1631,7 @@ mod tests {
             ),
             artifacts: items,
             scan_roots: Vec::new(),
+            cleanup_review_stale: false,
         };
 
         let lines = storage_text_lines(&snapshot, 80, 24);
