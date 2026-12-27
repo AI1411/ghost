@@ -27,6 +27,7 @@ pub enum AppInput {
     ShowDiagnostics,
     ShowHelp,
     Resize,
+    OpenTab(AppTab),
     SearchChar(char),
     SearchBackspace,
     MoveUp,
@@ -227,6 +228,27 @@ impl AppController {
         self.observed_at_override = Some(observed_at);
     }
 
+    fn switch_tab(&mut self, tab: AppTab) {
+        self.interaction.tab = tab;
+        self.interaction.selected_category = None;
+        self.interaction.storage_kind_filters.clear();
+        self.interaction.storage_state_filters.clear();
+        self.interaction.filter_modal = false;
+        self.interaction.diagnostics_open = false;
+        self.interaction.help_open = false;
+        self.interaction.overlay_scroll = 0;
+        self.interaction.selection_key = None;
+        self.interaction.scroll = 0;
+        self.interaction.detail_key = None;
+        self.interaction.detail_scroll = 0;
+        self.interaction.port_key_filter = None;
+        self.interaction.ports_return.clear();
+        self.missing_listener = None;
+        if self.interaction.tab == AppTab::Ports {
+            self.interaction.selection_key = self.current_port_keys().first().cloned();
+        }
+    }
+
     pub fn startup(&mut self) -> Vec<AppAction> {
         let effects = reduce(&mut self.runtime, RuntimeEvent::Start);
         self.ports_scheduler.scan_started(0);
@@ -287,21 +309,12 @@ impl AppController {
                 actions
             }
             AppInput::NextTab => {
-                self.interaction.tab = self.interaction.tab.next();
-                self.interaction.selected_category = None;
-                self.interaction.storage_kind_filters.clear();
-                self.interaction.storage_state_filters.clear();
-                self.interaction.filter_modal = false;
-                self.interaction.selection_key = None;
-                self.interaction.scroll = 0;
-                self.interaction.detail_key = None;
-                self.interaction.detail_scroll = 0;
-                self.interaction.port_key_filter = None;
-                self.interaction.ports_return.clear();
-                self.missing_listener = None;
-                if self.interaction.tab == AppTab::Ports {
-                    self.interaction.selection_key = self.current_port_keys().first().cloned();
-                }
+                let next = self.interaction.tab.next();
+                self.switch_tab(next);
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::OpenTab(tab) => {
+                self.switch_tab(tab);
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::StartSearch => {
@@ -2463,6 +2476,22 @@ mod tests {
         }
         let max_scroll = app.overlay_max_scroll(24, 80);
         assert_eq!(app.interaction.overlay_scroll, max_scroll);
+    }
+
+    #[test]
+    fn direct_tab_keys_open_unfiltered_lists() {
+        let mut app = AppController::new();
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.storage_kind_filters = vec![ArtifactKind::Dependencies];
+        app.interaction.search = "node".to_string();
+        app.interaction.detail_key = Some("detail".to_string());
+
+        app.handle_input(AppInput::OpenTab(AppTab::Ports), 0, 24, 80);
+
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+        assert!(app.interaction.storage_kind_filters.is_empty());
+        assert_eq!(app.interaction.detail_key, None);
+        assert_eq!(app.interaction.search, "node".to_string());
     }
 
     #[test]
