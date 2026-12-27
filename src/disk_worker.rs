@@ -10,10 +10,13 @@ use std::{
 };
 
 use crate::{
-    cache::{probe_standard_caches, CachePlatform, CacheStatus},
+    cache::{probe_standard_caches, CachePlatform, CacheRejection, CacheStatus},
     candidates::{merge_candidates, CandidateInput, CandidateSource},
     detect::{detect_artifact, ArtifactCategory, ArtifactDetection, DetectionRule},
-    domain::{Artifact, ArtifactKind, ByteCount, DetectionReason, IssueDetail},
+    domain::{
+        Artifact, ArtifactKind, ByteCount, DetectionReason, IssueCause, IssueDetail, IssueSource,
+        IssueSubject,
+    },
     measure::{measure_tree_with_registry_and_control, HardlinkRegistry, MeasureConfig},
     platform::MountTable,
     scope::ScanRoot,
@@ -291,13 +294,20 @@ fn run_disk_worker(
         &plan.roots,
         plan.mount_table.as_ref(),
     ) {
-        if probe.status == CacheStatus::Present {
-            inputs.push(CandidateInput {
+        match probe.status {
+            CacheStatus::Present => inputs.push(CandidateInput {
                 path: probe.path,
                 kind: ArtifactKind::ToolCache,
                 detection_reason: DetectionReason::KnownToolCache,
                 source: CandidateSource::KnownCache,
-            });
+            }),
+            CacheStatus::Rejected(CacheRejection::Inaccessible(kind)) => {
+                issues.push(cache_access_issue(&probe.path, kind));
+            }
+            CacheStatus::Missing
+            | CacheStatus::NotDirectory
+            | CacheStatus::Rejected(CacheRejection::ContainsLink(_))
+            | CacheStatus::Rejected(CacheRejection::MountBoundary(_)) => {}
         }
     }
 
@@ -375,6 +385,20 @@ fn run_disk_worker(
     queue.close();
 }
 
+fn cache_access_issue(path: &Path, kind: std::io::ErrorKind) -> IssueDetail {
+    IssueDetail {
+        source: IssueSource::Storage,
+        operation: "probe standard cache".to_string(),
+        subject: IssueSubject::Path(path.to_path_buf()),
+        cause: if kind == std::io::ErrorKind::PermissionDenied {
+            IssueCause::PermissionDenied
+        } else {
+            IssueCause::Other(format!("cache probe failed with {kind:?}"))
+        },
+        impact: "cache usage is missing from the scan".to_string(),
+    }
+}
+
 fn artifact_kind(category: ArtifactCategory) -> ArtifactKind {
     match category {
         ArtifactCategory::Dependencies => ArtifactKind::Dependencies,
@@ -404,6 +428,7 @@ fn volume_issue(path: &Path, error: std::io::Error) -> IssueDetail {
 #[cfg(test)]
 mod tests {
     use std::{
+        os::unix::fs::PermissionsExt,
         thread,
         time::{Duration, Instant},
     };
@@ -413,6 +438,15 @@ mod tests {
     struct Fixture {
         _temp: tempfile::TempDir,
         home: PathBuf,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(
+                self.home.join(".npm"),
+                std::fs::Permissions::from_mode(0o700),
+            );
+        }
     }
 
     impl Fixture {
@@ -515,6 +549,32 @@ mod tests {
         assert!(saw_progress);
         assert!(success);
     }
+    #[test]
+    fn inaccessible_known_cache_makes_completion_partial() {
+        let fixture = Fixture::new();
+        let cache_parent = fixture.home.join(".npm");
+        std::fs::create_dir_all(cache_parent.join("_cacache")).unwrap();
+        std::fs::set_permissions(&cache_parent, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let worker = spawn_disk_worker(1, fixture.plan(), 16);
+        let mut partial_issues = Vec::new();
+        while let Some(event) = worker.queue.pop() {
+            if let DiskWorkerEvent::Completed {
+                completion: DiskWorkerCompletion::Partial { issues },
+                ..
+            } = event
+            {
+                partial_issues = issues;
+            }
+        }
+        worker.join();
+
+        assert!(partial_issues.iter().any(|issue| {
+            issue.cause == IssueCause::PermissionDenied
+                && issue.subject == IssueSubject::Path(cache_parent.join("_cacache"))
+        }));
+    }
+
     #[test]
     fn nested_mount_content_is_not_counted() {
         let fixture = Fixture::new();
