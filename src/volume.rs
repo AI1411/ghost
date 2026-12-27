@@ -76,6 +76,7 @@ fn scale_blocks(
     }
 }
 
+#[allow(clippy::unnecessary_cast)]
 pub fn measure_volume(path: &Path) -> io::Result<VolumeUsage> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
@@ -84,9 +85,9 @@ pub fn measure_volume(path: &Path) -> io::Result<VolumeUsage> {
         return Err(io::Error::last_os_error());
     }
     let stats = unsafe { stats.assume_init() };
-    let fragment_size = stats.f_frsize;
+    let fragment_size = stats.f_frsize as u64;
     let block_size = if fragment_size == 0 {
-        stats.f_bsize
+        stats.f_bsize as u64
     } else {
         fragment_size
     };
