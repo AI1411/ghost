@@ -1,0 +1,295 @@
+use std::{collections::VecDeque, io, os::unix::fs::MetadataExt, path::Path, time::SystemTime};
+
+use crate::{
+    domain::{
+        ByteCount, Completeness, IssueCause, IssueDetail, IssueSource, IssueSubject, Measurement,
+    },
+    platform::MountTable,
+    walk::{ExcludedPath, ExclusionReason},
+};
+
+#[derive(Debug, Clone, Default)]
+pub struct MeasureConfig {
+    pub mount_table: Option<MountTable>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeMeasurement {
+    pub size: ByteCount,
+    pub latest_modified: Measurement<SystemTime>,
+    pub issues: Vec<IssueDetail>,
+    pub excluded: Vec<ExcludedPath>,
+}
+
+pub fn measure_tree(root: &Path, config: &MeasureConfig) -> TreeMeasurement {
+    let mut known_bytes = 0u64;
+    let mut size_known = true;
+    let mut time_known = true;
+    let mut latest = None::<SystemTime>;
+    let mut issues = Vec::new();
+    let mut excluded = Vec::new();
+    let mut pending = VecDeque::from([(root.to_path_buf(), true)]);
+
+    while let Some((path, is_root)) = pending.pop_front() {
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                size_known = false;
+                time_known = false;
+                issues.push(issue_for_path(&path, &error));
+                continue;
+            }
+        };
+
+        if metadata.file_type().is_symlink() {
+            if !is_root {
+                excluded.push(ExcludedPath {
+                    path,
+                    reason: ExclusionReason::Symlink,
+                });
+            }
+            continue;
+        }
+
+        if !is_root && path.file_name() == Some(std::ffi::OsStr::new(".git")) {
+            excluded.push(ExcludedPath {
+                path,
+                reason: ExclusionReason::ManagedData,
+            });
+            continue;
+        }
+        if !is_root
+            && config
+                .mount_table
+                .as_ref()
+                .is_some_and(|table| table.is_mount_point(&path))
+        {
+            excluded.push(ExcludedPath {
+                path,
+                reason: ExclusionReason::MountBoundary,
+            });
+            continue;
+        }
+
+        if metadata.is_dir() || metadata.is_file() {
+            known_bytes = add_blocks(known_bytes, &metadata, &path, &mut issues, &mut size_known);
+            match metadata.modified() {
+                Ok(modified) => latest = Some(latest.map_or(modified, |old| old.max(modified))),
+                Err(error) => {
+                    time_known = false;
+                    issues.push(issue_for_path(&path, &error));
+                }
+            }
+        }
+
+        if !metadata.is_dir() {
+            continue;
+        }
+
+        let entries = match std::fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(error) => {
+                size_known = false;
+                time_known = false;
+                issues.push(issue_for_path(&path, &error));
+                continue;
+            }
+        };
+
+        let mut children = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => children.push(entry.path()),
+                Err(error) => {
+                    size_known = false;
+                    time_known = false;
+                    issues.push(issue_for_path(&path, &error));
+                }
+            }
+        }
+        children.sort_by_key(|child| child.as_os_str().as_encoded_bytes().to_vec());
+        for child in children {
+            pending.push_back((child, false));
+        }
+    }
+
+    let size = if size_known {
+        ByteCount::Exact(known_bytes)
+    } else if known_bytes == 0 {
+        ByteCount::Unknown
+    } else {
+        ByteCount::AtLeast(known_bytes)
+    };
+    let latest_modified = Measurement {
+        value: latest,
+        completeness: if time_known {
+            Completeness::Complete
+        } else {
+            Completeness::Partial
+        },
+    };
+
+    TreeMeasurement {
+        size,
+        latest_modified,
+        issues,
+        excluded,
+    }
+}
+
+fn add_blocks(
+    total: u64,
+    metadata: &std::fs::Metadata,
+    path: &Path,
+    issues: &mut Vec<IssueDetail>,
+    size_known: &mut bool,
+) -> u64 {
+    let blocks = metadata.blocks();
+    let bytes = blocks.saturating_mul(512);
+    match total.checked_add(bytes) {
+        Some(total) => total,
+        None => {
+            *size_known = false;
+            issues.push(IssueDetail {
+                source: IssueSource::Storage,
+                operation: "add allocated blocks".to_string(),
+                subject: IssueSubject::Path(path.to_path_buf()),
+                cause: IssueCause::Overflow,
+                impact: "measured size overflowed".to_string(),
+            });
+            u64::MAX
+        }
+    }
+}
+
+fn issue_for_path(path: &Path, error: &io::Error) -> IssueDetail {
+    IssueDetail {
+        source: IssueSource::Storage,
+        operation: "measure tree entry".to_string(),
+        subject: IssueSubject::Path(path.to_path_buf()),
+        cause: match error.kind() {
+            io::ErrorKind::PermissionDenied => IssueCause::PermissionDenied,
+            io::ErrorKind::NotFound => IssueCause::NotFound,
+            _ => IssueCause::Other(error.to_string()),
+        },
+        impact: "size and modification time may be incomplete for this branch".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Seek, SeekFrom, Write},
+        path::PathBuf,
+    };
+
+    fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        (temp, root)
+    }
+
+    fn allocated(path: &Path) -> u64 {
+        std::fs::symlink_metadata(path).expect("metadata").blocks() * 512
+    }
+
+    #[test]
+    fn directories_sparse_files_and_internal_hidden_files_use_allocated_blocks() {
+        let (_temp, root) = canonical_tempdir();
+        let empty = root.join("empty");
+        let hidden = root.join(".hidden");
+        std::fs::create_dir_all(&empty).expect("empty directory");
+        std::fs::create_dir_all(&hidden).expect("hidden directory");
+        let sparse_path = hidden.join("sparse");
+        let mut sparse = std::fs::File::create(&sparse_path).expect("sparse file");
+        sparse.seek(SeekFrom::Start(1024 * 1024)).expect("seek");
+        sparse.write_all(&[1]).expect("write");
+        drop(sparse);
+
+        let report = measure_tree(&root, &MeasureConfig::default());
+        let expected =
+            allocated(&root) + allocated(&empty) + allocated(&hidden) + allocated(&sparse_path);
+
+        assert_eq!(report.size, ByteCount::Exact(expected));
+        assert!(report.latest_modified.value.is_some());
+        assert_eq!(report.latest_modified.completeness, Completeness::Complete);
+        assert!(report.issues.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_and_special_files_are_not_counted() {
+        use std::os::unix::fs::symlink;
+
+        let (_temp, root) = canonical_tempdir();
+        let file = root.join("file");
+        std::fs::write(&file, "content").expect("file");
+        symlink(&file, root.join("link")).expect("symlink");
+        let fifo = root.join("fifo");
+        let fifo_c =
+            std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).expect("fifo path");
+        assert_eq!(unsafe { libc::mkfifo(fifo_c.as_ptr(), 0o600) }, 0);
+
+        let report = measure_tree(&root, &MeasureConfig::default());
+
+        assert_eq!(
+            report.size,
+            ByteCount::Exact(allocated(&root) + allocated(&file))
+        );
+        assert_eq!(report.excluded.len(), 1);
+        assert_eq!(report.excluded[0].reason, ExclusionReason::Symlink);
+    }
+
+    #[test]
+    fn managed_data_and_nested_mounts_remain_excluded() {
+        let (_temp, root) = canonical_tempdir();
+        let git = root.join(".git");
+        let mount = root.join("mount");
+        std::fs::create_dir_all(git.join("objects")).expect("git data");
+        std::fs::create_dir_all(&mount).expect("mount");
+        let config = MeasureConfig {
+            mount_table: Some(MountTable::new(vec![crate::platform::MountEntry {
+                device: None,
+                root: PathBuf::from("/"),
+                mount_point: mount.clone(),
+                source: b"fixture".to_vec(),
+                fs_type: "fixturefs".to_string(),
+            }])),
+        };
+
+        let report = measure_tree(&root, &config);
+
+        assert!(report.excluded.iter().any(|entry| entry.path == git));
+        assert!(report.excluded.iter().any(|entry| entry.path == mount));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_branch_returns_lower_bound_and_partial_time() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_temp, root) = canonical_tempdir();
+        let open = root.join("open");
+        let closed = root.join("closed");
+        std::fs::create_dir_all(&open).expect("open directory");
+        std::fs::create_dir_all(&closed).expect("closed directory");
+        std::fs::write(open.join("file"), "content").expect("file");
+        std::fs::write(closed.join("file"), "hidden").expect("closed file");
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o0)).expect("chmod");
+
+        let report = measure_tree(&root, &MeasureConfig::default());
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o700)).expect("restore");
+
+        let minimum = allocated(&root)
+            + allocated(&open)
+            + allocated(&open.join("file"))
+            + allocated(&closed);
+        assert_eq!(report.size, ByteCount::AtLeast(minimum));
+        assert_eq!(report.latest_modified.completeness, Completeness::Partial);
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.cause == IssueCause::PermissionDenied));
+    }
+}
