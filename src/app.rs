@@ -738,16 +738,31 @@ impl AppController {
         let snapshot = self.snapshot();
         let mut keys = Vec::new();
         let artifacts: Vec<_> = match self.interaction.tab {
-            AppTab::Overview => snapshot
-                .artifacts
-                .iter()
-                .filter(|item| {
-                    snapshot
-                        .overview
-                        .selected_largest()
-                        .is_some_and(|largest| item.artifact.path == largest.path)
-                })
-                .collect(),
+            AppTab::Overview => {
+                let selected_search_artifact = if self.interaction.active_search().is_empty() {
+                    None
+                } else {
+                    self.interaction.selection_key.as_ref().filter(|key| {
+                        snapshot
+                            .artifacts
+                            .iter()
+                            .any(|item| artifact_key(&item.artifact.path) == **key)
+                    })
+                };
+                snapshot
+                    .artifacts
+                    .iter()
+                    .filter(|item| {
+                        selected_search_artifact
+                            .is_some_and(|key| artifact_key(&item.artifact.path) == *key)
+                            || (selected_search_artifact.is_none()
+                                && snapshot
+                                    .overview
+                                    .selected_largest()
+                                    .is_some_and(|largest| item.artifact.path == largest.path))
+                    })
+                    .collect()
+            }
             AppTab::Storage => {
                 let visible = snapshot
                     .artifacts
@@ -1479,6 +1494,50 @@ mod tests {
         app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
 
         assert_eq!(app.interaction.tab, AppTab::Overview);
+    }
+
+    #[test]
+    fn overview_search_p_uses_the_selected_result_artifact() {
+        let mut app = AppController::new();
+        app.startup();
+        for item in [
+            artifact(
+                "/repo/large-5173/node_modules",
+                Some("/repo/large-5173"),
+                ByteCount::Exact(200),
+                0,
+            ),
+            artifact(
+                "/repo/small-5173/node_modules",
+                Some("/repo/small-5173"),
+                ByteCount::Exact(100),
+                0,
+            ),
+        ] {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact: item,
+            });
+        }
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+        let related = listener(5173, Some("/repo/small-5173"));
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![related.clone()],
+            },
+            T0,
+        );
+        app.interaction.search = "5173".to_string();
+        app.handle_input(AppInput::MoveDown, 0, 24, 80);
+
+        app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+        assert_eq!(app.interaction.selection_key, Some(listener_key(&related)));
     }
 
     #[test]
