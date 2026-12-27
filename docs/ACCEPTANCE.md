@@ -23,7 +23,7 @@ CI では macOS / Linux の両ジョブで `cargo fmt`、`cargo clippy`、`cargo
 | A5 取得失敗・一部欠落・正常な 0 件 | 合格 | 合格 | `tests/runtime_regression.rs` |
 | A6 再走査中の世代競合と PID 再利用 | 合格 | 合格 | `tests/runtime_regression.rs` |
 | A7 80×24・単色・中断・読み取り専用 | 合格。`q` と Ctrl-C の両方で `stty -g` が復元され、fixture 差分・識別文字列露出・ネットワークソケットはゼロ | 合格。同じ監査を CI で実行 | `scripts/verify_readonly_pty.py` |
-| 性能目標 | 合格。100,000 ファイル、3 試行、ウォームキャッシュで初回描画 p95 19.55ms、操作反映 p95 1.69ms、終了 p95 5.74ms | 合格。Ubuntu 26.04.1 x86_64、3 試行、ウォームキャッシュで初回描画 p95 1.97ms、操作反映 p95 0.71ms、終了 p95 5.41ms | `scripts/benchmark_large_scan.py`、CI の `target/q05-large-scan-report.json` |
+| 性能目標 | 合格。100,000 ファイル、3 試行、ウォームキャッシュで初回描画 p95 20.00ms、操作反映 p95 2.14ms、終了 p95 5.61ms | 合格。Ubuntu 26.04.1 x86_64、3 試行、ウォームキャッシュで初回描画 p95 1.97ms、操作反映 p95 0.71ms、終了 p95 5.41ms | `scripts/benchmark_large_scan.py`、CI の `target/q05-large-scan-report.json` |
 
 未達や未計測が出た場合は、該当する CI ジョブを失敗させて確認できます。継続的な性能劣化や OS 固有の不合格が見つかった場合は、個別 issue で追跡します。
 
