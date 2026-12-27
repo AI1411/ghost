@@ -306,7 +306,10 @@ fn parse_endpoint(
             .map_err(|_| format!("invalid address '{address_part}'"))?;
         match (address_family, parsed) {
             (AddressFamily::Ipv4, IpAddr::V4(_)) | (AddressFamily::Ipv6, IpAddr::V6(_)) => parsed,
-            _ => return Err(format!("address family mismatch for '{address_part}'")),
+            (AddressFamily::Ipv6, IpAddr::V4(ipv4)) => IpAddr::V6(ipv4.to_ipv6_mapped()),
+            (AddressFamily::Ipv4, IpAddr::V6(_)) => {
+                return Err(format!("address family mismatch for '{address_part}'"));
+            }
         }
     };
     Ok((address, scope, port))
@@ -399,9 +402,25 @@ mod tests {
     }
 
     #[test]
-    fn family_mismatch_is_an_issue() {
+    fn ipv4_address_on_ipv6_socket_becomes_ipv4_mapped() {
         let mut input = process(100, "server", 501);
         input.extend_from_slice(b"f3\0tIPv6\0n127.0.0.1:8080\0\n");
+
+        let report = parse_lsof_nul(&input);
+
+        assert!(report.issues.is_empty());
+        assert_eq!(report.listeners.len(), 1);
+        assert_eq!(
+            report.listeners[0].address,
+            "::ffff:127.0.0.1".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(report.listeners[0].address_family, AddressFamily::Ipv6);
+    }
+
+    #[test]
+    fn family_mismatch_is_an_issue() {
+        let mut input = process(100, "server", 501);
+        input.extend_from_slice(b"f3\0tIPv4\0n[::1]:8080\0\n");
 
         let report = parse_lsof_nul(&input);
 
