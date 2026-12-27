@@ -265,6 +265,9 @@ impl AppController {
                             detail_scroll: self.interaction.detail_scroll,
                         });
                         self.interaction.tab = AppTab::Ports;
+                        self.interaction.search.clear();
+                        self.interaction.search_edit.clear();
+                        self.interaction.search_editing = false;
                         self.interaction.detail_key = None;
                         self.interaction.detail_scroll = 0;
                         self.missing_listener = None;
@@ -1487,12 +1490,14 @@ mod tests {
         let mut app = app_with_related_artifact(vec![related.clone(), other]);
         app.interaction.storage_kind_filter = Some(ArtifactKind::Dependencies);
         app.interaction.scroll = 2;
+        app.interaction.search = "node_modules".to_string();
 
         app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
 
         assert_eq!(app.interaction.tab, AppTab::Ports);
         assert_eq!(app.interaction.port_key_filter, None);
         assert_eq!(app.interaction.selection_key, Some(listener_key(&related)));
+        assert_eq!(app.interaction.search, "");
 
         app.handle_input(AppInput::Escape, 0, 24, 80);
 
@@ -1506,6 +1511,7 @@ mod tests {
             Some(ArtifactKind::Dependencies)
         );
         assert_eq!(app.interaction.scroll, 2);
+        assert_eq!(app.interaction.search, "node_modules");
     }
 
     #[test]
