@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     fs, io,
-    net::IpAddr,
+    net::{IpAddr, Ipv6Addr},
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -35,6 +35,7 @@ pub fn scan_linux_listeners(
     proc_root: &Path,
     tcp_input: &str,
     tcp6_input: &str,
+    if_inet6_input: &str,
     effective_uid: u32,
     boot_time_secs: u64,
     clock_ticks_per_second: u64,
@@ -50,6 +51,7 @@ pub fn scan_linux_listeners(
         ));
     }
 
+    let interface_indexes = parse_if_inet6(if_inet6_input);
     let (processes, process_issues) = scan_processes(proc_root, effective_uid);
     issues.extend(process_issues);
 
@@ -78,6 +80,7 @@ pub fn scan_linux_listeners(
                 listeners.push(listener_from(
                     process,
                     entry,
+                    scope_id_for(entry.address, &interface_indexes),
                     boot_time_secs,
                     clock_ticks_per_second,
                 ));
@@ -226,6 +229,7 @@ fn scan_processes_with_hook(
 fn listener_from(
     process: &LinuxProcess,
     entry: &TcpSocketEntry,
+    scope_id: Option<u32>,
     boot_time_secs: u64,
     clock_ticks_per_second: u64,
 ) -> Listener {
@@ -244,7 +248,7 @@ fn listener_from(
             start_token: process.start_ticks.to_string(),
             address_family: entry.address_family,
             address: entry.address,
-            scope_id: None,
+            scope_id,
             port: entry.port,
         },
         owner_uid: Some(entry.uid),
@@ -320,6 +324,44 @@ fn read_effective_uid(process_dir: &Path) -> io::Result<u32> {
     ))
 }
 
+pub fn parse_if_inet6(input: &str) -> BTreeMap<Ipv6Addr, Vec<u32>> {
+    let mut interfaces: BTreeMap<Ipv6Addr, Vec<u32>> = BTreeMap::new();
+    for line in input.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 6 || fields[0].len() != 32 {
+            continue;
+        }
+        let Ok(address) = parse_if_inet6_address(fields[0]) else {
+            continue;
+        };
+        let Ok(index) = u32::from_str_radix(fields[1], 16) else {
+            continue;
+        };
+        let indexes = interfaces.entry(address).or_default();
+        if !indexes.contains(&index) {
+            indexes.push(index);
+        }
+    }
+    interfaces
+}
+
+fn parse_if_inet6_address(hex: &str) -> Result<Ipv6Addr, String> {
+    let mut bytes = [0u8; 16];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)
+            .map_err(|_| format!("invalid inet6 address '{hex}'"))?;
+    }
+    Ok(Ipv6Addr::from(bytes))
+}
+
+fn scope_id_for(address: IpAddr, interface_indexes: &BTreeMap<Ipv6Addr, Vec<u32>>) -> Option<u32> {
+    let IpAddr::V6(address) = address else {
+        return None;
+    };
+    let indexes = interface_indexes.get(&address)?;
+    (indexes.len() == 1).then(|| indexes[0])
+}
+
 fn parse_socket_inode(target: &Path) -> Option<u64> {
     let text = target.to_str()?;
     let inode = text.strip_prefix("socket:[")?.strip_suffix(']')?;
@@ -378,6 +420,11 @@ pub fn scan_current_linux_listeners() -> io::Result<LinuxPortsReport> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
+    let if_inet6_input = match fs::read_to_string(proc_root.join("net/if_inet6")) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
     let proc_stat = fs::read_to_string(proc_root.join("stat"))?;
     let boot_time_secs = parse_boot_time(&proc_stat)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing btime in /proc/stat"))?;
@@ -393,6 +440,7 @@ pub fn scan_current_linux_listeners() -> io::Result<LinuxPortsReport> {
         proc_root,
         &tcp_input,
         &tcp6_input,
+        &if_inet6_input,
         effective_uid,
         boot_time_secs,
         ticks as u64,
@@ -494,7 +542,7 @@ mod tests {
             Some(&cwd),
         );
 
-        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", 1000, 1_000, 100);
+        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", "", 1000, 1_000, 100);
 
         assert_eq!(report.listeners.len(), 1);
         let listener = &report.listeners[0];
@@ -523,13 +571,35 @@ mod tests {
         write_process(&proc_root, 200, 1001, "other", 0, 200, &[44], None);
         write_process(&proc_root, 201, 1000, "mine", 0, 200, &[45], None);
 
-        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", 1000, 1_000, 100);
+        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", "", 1000, 1_000, 100);
 
         assert!(report.listeners.is_empty());
         assert!(report
             .issues
             .iter()
             .any(|issue| issue.operation == "match socket inode"));
+    }
+
+    #[test]
+    fn unique_ipv6_interface_address_supplies_scope_id() {
+        let temp = TempDir::new().unwrap();
+        let proc_root = temp.path().join("proc");
+        fs::create_dir_all(&proc_root).unwrap();
+        write_process(&proc_root, 123, 1000, "server", 0, 200, &[44], None);
+        let tcp6 = "   0: 000080FE000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000 1000 0 44 1 0000000000000000 100 0 0 10 0";
+        let if_inet6 = "fe800000000000000000000000000001 02 40 20 80 eth0";
+
+        let report = scan_linux_listeners(&proc_root, "", tcp6, if_inet6, 1000, 1_000, 100);
+
+        assert_eq!(report.listeners.len(), 1);
+        assert_eq!(report.listeners[0].key.scope_id, Some(2));
+    }
+
+    #[test]
+    fn ambiguous_ipv6_interface_address_leaves_scope_unknown() {
+        let input = "fe800000000000000000000000000001 02 40 20 80 eth0\nfe800000000000000000000000000001 03 40 20 80 eth1";
+        let interfaces = parse_if_inet6(input);
+        assert_eq!(scope_id_for("fe80::1".parse().unwrap(), &interfaces), None);
     }
 
     #[test]
@@ -540,7 +610,7 @@ mod tests {
         write_process(&proc_root, 123, 1000, "server", 0, 200, &[44, 45], None);
         let tcp = [tcp_line(44), tcp_line(45)].join("\n");
 
-        let report = scan_linux_listeners(&proc_root, &tcp, "", 1000, 1_000, 100);
+        let report = scan_linux_listeners(&proc_root, &tcp, "", "", 1000, 1_000, 100);
 
         assert_eq!(report.listeners.len(), 1);
     }
@@ -552,7 +622,7 @@ mod tests {
         fs::create_dir_all(&proc_root).unwrap();
         write_process(&proc_root, 123, 1000, "daemon", 0, 200, &[44], None);
 
-        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", 1000, 1_000, 100);
+        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", "", 1000, 1_000, 100);
 
         assert_eq!(report.listeners.len(), 1);
         assert_eq!(report.listeners[0].working_directory.value, None);
@@ -587,7 +657,7 @@ mod tests {
         write_process(&proc_root, 123, 1000, "parent", 0, 200, &[44], None);
         write_process(&proc_root, 124, 1000, "child", 0, 250, &[44], None);
 
-        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", 1000, 1_000, 100);
+        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", "", 1000, 1_000, 100);
 
         assert_eq!(
             report
@@ -622,7 +692,7 @@ mod tests {
         raw_stat.extend_from_slice(b") S 1 2 3 0 4 5 0 0 0 0 0 0 0 0 0 0 20 0 200 0 0");
         fs::write(proc_root.join("123/stat"), raw_stat).unwrap();
 
-        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", 1000, 1_000, 100);
+        let report = scan_linux_listeners(&proc_root, &tcp_line(44), "", "", 1000, 1_000, 100);
 
         assert_eq!(report.listeners.len(), 1);
         assert!(report.listeners[0]
