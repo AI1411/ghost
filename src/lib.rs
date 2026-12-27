@@ -7,6 +7,7 @@ pub mod measure;
 pub mod platform;
 pub mod scope;
 pub mod summary;
+pub mod tcp_table;
 pub mod terminal;
 pub mod ui;
 pub mod volume;
