@@ -3,7 +3,8 @@ use std::time::SystemTime;
 use crate::{
     correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
-    domain::{Artifact, ByteCount, Completeness, Listener, Observation},
+    domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
+    overview::{build_overview, OverviewMeasurement, OverviewModel},
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     signals::{evaluate_artifact_signals, ArtifactSignals},
@@ -17,6 +18,11 @@ pub enum AppInput {
     NextTab,
     SearchChar(char),
     SearchBackspace,
+    MoveUp,
+    MoveDown,
+    PageUp,
+    PageDown,
+    Enter,
     Other,
 }
 
@@ -47,6 +53,9 @@ impl AppTab {
 pub struct InteractionState {
     pub tab: AppTab,
     pub search: String,
+    pub selected_category: Option<ArtifactKind>,
+    pub storage_kind_filter: Option<ArtifactKind>,
+    pub scroll: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +75,7 @@ pub struct RenderSnapshot {
     pub measured_bytes: ByteCount,
     pub ports: Observation<Vec<Listener>>,
     pub volume: Option<VolumeUsage>,
+    pub overview: OverviewModel,
     pub artifacts: Vec<ArtifactPresentation>,
 }
 
@@ -109,7 +119,12 @@ impl AppController {
         actions
     }
 
-    pub fn handle_input(&mut self, input: AppInput, now_ms: u64) -> Vec<AppAction> {
+    pub fn handle_input(
+        &mut self,
+        input: AppInput,
+        now_ms: u64,
+        viewport_height: usize,
+    ) -> Vec<AppAction> {
         match input {
             AppInput::Quit => {
                 self.quitting = true;
@@ -139,6 +154,9 @@ impl AppController {
             }
             AppInput::NextTab => {
                 self.interaction.tab = self.interaction.tab.next();
+                self.interaction.selected_category = None;
+                self.interaction.storage_kind_filter = None;
+                self.interaction.scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::SearchChar(character) => {
@@ -147,6 +165,53 @@ impl AppController {
             }
             AppInput::SearchBackspace => {
                 self.interaction.search.pop();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::MoveUp | AppInput::MoveDown => {
+                if self.interaction.tab == AppTab::Overview {
+                    let overview = self.snapshot().overview;
+                    let current = overview
+                        .categories
+                        .iter()
+                        .position(|category| category.kind == overview.selected_category)
+                        .unwrap_or(0);
+                    let next = if input == AppInput::MoveDown {
+                        (current + 1).min(overview.categories.len() - 1)
+                    } else {
+                        current.saturating_sub(1)
+                    };
+                    self.interaction.selected_category = Some(overview.categories[next].kind);
+                } else {
+                    let max_scroll = self.current_list_len().saturating_sub(1);
+                    self.interaction.scroll = if input == AppInput::MoveDown {
+                        (self.interaction.scroll + 1).min(max_scroll)
+                    } else {
+                        self.interaction.scroll.saturating_sub(1)
+                    };
+                }
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::PageUp | AppInput::PageDown => {
+                if self.interaction.tab == AppTab::Overview {
+                    return Vec::new();
+                }
+                let max_scroll = self.current_list_len().saturating_sub(1);
+                let page = list_capacity(viewport_height);
+                self.interaction.scroll = if input == AppInput::PageDown {
+                    (self.interaction.scroll + page).min(max_scroll)
+                } else {
+                    self.interaction.scroll.saturating_sub(page)
+                };
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::Enter => {
+                if self.interaction.tab != AppTab::Overview {
+                    return Vec::new();
+                }
+                let selected = self.snapshot().overview.selected_category;
+                self.interaction.tab = AppTab::Storage;
+                self.interaction.storage_kind_filter = Some(selected);
+                self.interaction.scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Other => Vec::new(),
@@ -245,8 +310,46 @@ impl AppController {
         Vec::new()
     }
 
+    fn current_list_len(&self) -> usize {
+        match self.interaction.tab {
+            AppTab::Overview => 3,
+            AppTab::Storage => {
+                let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+                artifacts
+                    .iter()
+                    .filter(|artifact| {
+                        self.interaction
+                            .storage_kind_filter
+                            .is_none_or(|kind| artifact.kind == kind)
+                    })
+                    .count()
+            }
+            AppTab::Ports => self
+                .runtime
+                .ports
+                .value()
+                .map(|listeners| listeners.len())
+                .unwrap_or(0),
+        }
+    }
+
     pub fn snapshot(&self) -> RenderSnapshot {
         let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+        let measurement = match self.runtime.disk.status {
+            crate::runtime::DiskScanStatus::NotStarted => OverviewMeasurement::NotStarted,
+            crate::runtime::DiskScanStatus::InProgress => OverviewMeasurement::Measuring,
+            crate::runtime::DiskScanStatus::Success { .. } => OverviewMeasurement::Complete,
+            crate::runtime::DiskScanStatus::Partial { .. } => OverviewMeasurement::Partial,
+            crate::runtime::DiskScanStatus::Failure { .. } => OverviewMeasurement::Failure,
+        };
+        let observed_at = SystemTime::now();
+        let overview = build_overview(
+            &artifacts,
+            &self.runtime.ports,
+            measurement,
+            self.interaction.selected_category,
+            observed_at,
+        );
         let current_listeners = match &self.runtime.ports {
             Observation::Success { value, .. } | Observation::Partial { value, .. } => {
                 value.as_slice()
@@ -254,7 +357,6 @@ impl AppController {
             _ => &[],
         };
         let correlation = build_correlation_index(&artifacts, current_listeners);
-        let observed_at = SystemTime::now();
         let artifacts = artifacts
             .into_iter()
             .map(|artifact| {
@@ -279,6 +381,7 @@ impl AppController {
             measured_bytes: self.runtime.disk.measured_bytes,
             ports: self.runtime.ports.clone(),
             volume: self.volume.clone(),
+            overview,
             artifacts,
         }
     }
@@ -297,6 +400,10 @@ fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<
         crate::runtime::DiskScanStatus::InProgress => in_generation.to_vec(),
         _ => Vec::new(),
     }
+}
+
+pub fn list_capacity(viewport_height: usize) -> usize {
+    viewport_height.saturating_sub(7).max(1)
 }
 
 fn effect_action(effect: RuntimeEffect) -> Option<AppAction> {
@@ -386,8 +493,8 @@ mod tests {
         app.startup();
         let before_generation = app.runtime.disk_generation;
 
-        let search = app.handle_input(AppInput::SearchChar('n'), 0);
-        let tab = app.handle_input(AppInput::NextTab, 0);
+        let search = app.handle_input(AppInput::SearchChar('n'), 0, 24);
+        let tab = app.handle_input(AppInput::NextTab, 0, 24);
 
         assert!(search
             .iter()
@@ -405,8 +512,8 @@ mod tests {
         let mut app = AppController::new();
         app.startup();
 
-        let first = app.handle_input(AppInput::Rescan, 0);
-        let second = app.handle_input(AppInput::Rescan, 1);
+        let first = app.handle_input(AppInput::Rescan, 0, 24);
+        let second = app.handle_input(AppInput::Rescan, 1, 24);
 
         assert!(first.contains(&AppAction::CancelDiskScan { generation: 1 }));
         assert!(first.contains(&AppAction::StartDiskScan { generation: 2 }));
@@ -472,11 +579,81 @@ mod tests {
     fn quit_cancels_active_work_and_stops() {
         let mut app = AppController::new();
         app.startup();
-        let actions = app.handle_input(AppInput::Quit, 0);
+        let actions = app.handle_input(AppInput::Quit, 0, 24);
 
         assert!(actions.contains(&AppAction::CancelDiskScan { generation: 1 }));
         assert!(actions.contains(&AppAction::CancelPortsScan { request_id: 1 }));
         assert_eq!(actions.last(), Some(&AppAction::Stop));
+    }
+
+    #[test]
+    fn overview_selects_largest_category_and_enter_filters_storage() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut dependency = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        dependency.kind = ArtifactKind::Dependencies;
+        let mut output = artifact("/repo/app/target", None, ByteCount::Exact(300), 0);
+        output.kind = ArtifactKind::BuildOutput;
+        for artifact in [dependency, output] {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+
+        let overview = app.snapshot().overview;
+        assert_eq!(overview.selected_category, ArtifactKind::BuildOutput);
+        assert!(overview.proportions_visible);
+        assert_eq!(overview.dev_files, ByteCount::Exact(400));
+        assert_eq!(
+            overview
+                .selected_largest()
+                .map(|largest| largest.path.as_path()),
+            Some(std::path::Path::new("/repo/app/target"))
+        );
+
+        app.handle_input(AppInput::Enter, 0, 24);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        assert_eq!(
+            app.interaction.storage_kind_filter,
+            Some(ArtifactKind::BuildOutput)
+        );
+    }
+
+    #[test]
+    fn storage_and_ports_lists_can_scroll_to_later_rows() {
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_input(AppInput::Enter, 0, 24);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+
+        app.handle_input(AppInput::PageDown, 0, 24);
+        assert_eq!(app.interaction.scroll, 0);
+
+        for index in 0..25 {
+            let artifact = artifact(
+                &format!("/repo/app/target-{index}"),
+                None,
+                ByteCount::Exact(1),
+                0,
+            );
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+        app.handle_input(AppInput::PageDown, 0, 15);
+        assert_eq!(app.interaction.scroll, 8);
+        app.handle_input(AppInput::PageDown, 0, 15);
+        assert_eq!(app.interaction.scroll, 16);
+        app.handle_input(AppInput::PageDown, 0, 15);
+        assert_eq!(app.interaction.scroll, 24);
+        app.handle_input(AppInput::MoveUp, 0, 15);
+        assert_eq!(app.interaction.scroll, 23);
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                     input_actions.extend(app.handle_input(
                         map_input(key.code, key.modifiers),
                         started.elapsed().as_millis() as u64,
+                        usize::from(terminal.size()?.height),
                     ));
                 }
             }
@@ -192,6 +193,11 @@ fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
         KeyCode::Char('r') => AppInput::Rescan,
         KeyCode::Tab => AppInput::NextTab,
         KeyCode::Backspace => AppInput::SearchBackspace,
+        KeyCode::Up => AppInput::MoveUp,
+        KeyCode::Down => AppInput::MoveDown,
+        KeyCode::PageUp => AppInput::PageUp,
+        KeyCode::PageDown => AppInput::PageDown,
+        KeyCode::Enter => AppInput::Enter,
         KeyCode::Char(character) => AppInput::SearchChar(character),
         _ => AppInput::Other,
     }

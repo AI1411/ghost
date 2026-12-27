@@ -52,6 +52,46 @@ pub fn truncate_cells(text: &str, width: usize) -> String {
     output
 }
 
+pub fn truncate_cells_middle(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(text) <= width {
+        return text.to_string();
+    }
+    if width == 1 {
+        return "…".to_string();
+    }
+
+    let available = width - 1;
+    let head_budget = available.div_ceil(2);
+    let tail_budget = available - head_budget;
+    let graphemes = text.graphemes(true).collect::<Vec<_>>();
+    let mut head = String::new();
+    let mut head_width = 0;
+    for grapheme in &graphemes {
+        let width_of_grapheme = UnicodeWidthStr::width(*grapheme);
+        if head_width + width_of_grapheme > head_budget {
+            break;
+        }
+        head.push_str(grapheme);
+        head_width += width_of_grapheme;
+    }
+
+    let mut tail_parts = Vec::new();
+    let mut tail_width = 0;
+    for grapheme in graphemes.iter().rev() {
+        let width_of_grapheme = UnicodeWidthStr::width(*grapheme);
+        if tail_width + width_of_grapheme > tail_budget {
+            break;
+        }
+        tail_parts.push(*grapheme);
+        tail_width += width_of_grapheme;
+    }
+    tail_parts.reverse();
+    format!("{}…{}", head, tail_parts.concat())
+}
+
 pub fn wrap_cells(text: &str, width: usize) -> Vec<String> {
     if width == 0 {
         return vec![String::new()];
@@ -127,6 +167,18 @@ mod tests {
         assert!(wrapped
             .iter()
             .all(|line| cell_width(line) <= 4 || line == "🙂"));
+    }
+
+    #[test]
+    fn middle_truncation_preserves_the_distinguishing_tail() {
+        let path = "/very/long/shared/prefix/project-a/node_modules";
+        let truncated = truncate_cells_middle(path, 30);
+
+        assert!(cell_width(&truncated) <= 30);
+        assert!(truncated.contains('…'));
+        assert!(truncated.ends_with("node_modules"));
+        assert_eq!(truncate_cells_middle("🙂🙂🙂", 4), "🙂…");
+        assert_eq!(truncate_cells_middle("abc", 1), "…");
     }
 
     #[test]
