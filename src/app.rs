@@ -154,6 +154,23 @@ impl AppController {
                 actions
             }
             AppInput::Rescan => {
+                if self.interaction.tab == AppTab::Ports {
+                    if let Some(selected_key) = self.interaction.selection_key.as_ref() {
+                        if let Some(selected) = self
+                            .runtime
+                            .ports
+                            .value()
+                            .and_then(|listeners| {
+                                listeners
+                                    .iter()
+                                    .find(|listener| listener_key(listener) == *selected_key)
+                            })
+                            .cloned()
+                        {
+                            self.missing_listener = Some(selected);
+                        }
+                    }
+                }
                 self.artifacts_in_generation.clear();
                 self.volume = None;
                 self.ports_scheduler.scan_started(now_ms);
@@ -989,6 +1006,30 @@ mod tests {
         assert_eq!(app.interaction.detail_key, None);
         assert_eq!(app.interaction.selection_key, Some(key));
         assert_eq!(app.interaction.scroll, 3);
+    }
+
+    #[test]
+    fn manual_rescan_preserves_a_vanished_selected_listener() {
+        let mut app = AppController::new();
+        app.startup();
+        let original = listener(3000, Some("/repo/app"));
+        app.interaction.tab = AppTab::Ports;
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![original.clone()],
+            },
+            T0,
+        );
+        app.interaction.selection_key = Some(listener_key(&original));
+
+        app.handle_input(AppInput::Rescan, 10, 24, 80);
+        app.handle_ports_result(2, PortsOutcome::Success { listeners: vec![] }, T0);
+
+        assert_eq!(
+            app.snapshot().missing_listener.as_ref().map(listener_key),
+            Some(listener_key(&original))
+        );
     }
 
     #[test]
