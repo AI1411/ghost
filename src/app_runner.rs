@@ -43,6 +43,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut app = AppController::new();
+    app.set_scan_roots(plan.roots.clone());
     let mut disk_worker = DiskScanSupervisor::new();
     let (ports_tx, ports_rx) = channel();
     let mut ports = PortScanSupervisor::new(plan.mount_table.clone());
@@ -72,6 +73,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                             key.modifiers,
                             app.is_search_editing(),
                             app.is_filter_modal(),
+                            app.is_overlay_open(),
                         ),
                         started.elapsed().as_millis() as u64,
                         usize::from(terminal.size()?.height),
@@ -197,6 +199,7 @@ fn map_input(
     modifiers: KeyModifiers,
     search_editing: bool,
     filter_modal: bool,
+    overlay_open: bool,
 ) -> AppInput {
     if search_editing {
         return match code {
@@ -216,6 +219,20 @@ fn map_input(
             _ => AppInput::Other,
         };
     }
+    if overlay_open {
+        return match code {
+            KeyCode::Char('q') => AppInput::Quit,
+            KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
+            KeyCode::Esc => AppInput::Escape,
+            KeyCode::Char('i') => AppInput::ShowDiagnostics,
+            KeyCode::Char('?') => AppInput::ShowHelp,
+            KeyCode::Up => AppInput::MoveUp,
+            KeyCode::Down => AppInput::MoveDown,
+            KeyCode::PageUp => AppInput::PageUp,
+            KeyCode::PageDown => AppInput::PageDown,
+            _ => AppInput::Other,
+        };
+    }
     match code {
         KeyCode::Char('q') => AppInput::Quit,
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
@@ -224,6 +241,8 @@ fn map_input(
         KeyCode::Char('/') => AppInput::StartSearch,
         KeyCode::Char('f') => AppInput::ToggleFilterMode,
         KeyCode::Char('s') => AppInput::CycleSort,
+        KeyCode::Char('i') => AppInput::ShowDiagnostics,
+        KeyCode::Char('?') => AppInput::ShowHelp,
         KeyCode::Tab => AppInput::NextTab,
         KeyCode::Backspace => AppInput::SearchBackspace,
         KeyCode::Up => AppInput::MoveUp,
@@ -355,15 +374,33 @@ mod tests {
     #[test]
     fn search_editing_treats_commands_and_digits_as_text() {
         assert_eq!(
-            map_input(KeyCode::Char('q'), KeyModifiers::empty(), true, false),
+            map_input(
+                KeyCode::Char('q'),
+                KeyModifiers::empty(),
+                true,
+                false,
+                false
+            ),
             AppInput::SearchChar('q')
         );
         assert_eq!(
-            map_input(KeyCode::Char('5'), KeyModifiers::empty(), true, false),
+            map_input(
+                KeyCode::Char('5'),
+                KeyModifiers::empty(),
+                true,
+                false,
+                false
+            ),
             AppInput::SearchChar('5')
         );
         assert_eq!(
-            map_input(KeyCode::Char('p'), KeyModifiers::empty(), true, false),
+            map_input(
+                KeyCode::Char('p'),
+                KeyModifiers::empty(),
+                true,
+                false,
+                false
+            ),
             AppInput::SearchChar('p')
         );
     }
@@ -371,7 +408,13 @@ mod tests {
     #[test]
     fn slash_starts_search_outside_editing() {
         assert_eq!(
-            map_input(KeyCode::Char('/'), KeyModifiers::empty(), false, false),
+            map_input(
+                KeyCode::Char('/'),
+                KeyModifiers::empty(),
+                false,
+                false,
+                false
+            ),
             AppInput::StartSearch
         );
     }
@@ -379,11 +422,23 @@ mod tests {
     #[test]
     fn filter_and_sort_keys_are_commands_outside_search_editing() {
         assert_eq!(
-            map_input(KeyCode::Char('f'), KeyModifiers::empty(), false, false),
+            map_input(
+                KeyCode::Char('f'),
+                KeyModifiers::empty(),
+                false,
+                false,
+                false
+            ),
             AppInput::ToggleFilterMode
         );
         assert_eq!(
-            map_input(KeyCode::Char('s'), KeyModifiers::empty(), false, false),
+            map_input(
+                KeyCode::Char('s'),
+                KeyModifiers::empty(),
+                false,
+                false,
+                false
+            ),
             AppInput::CycleSort
         );
     }
