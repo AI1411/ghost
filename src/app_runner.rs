@@ -67,7 +67,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
             if let Event::Key(key) = event::read()? {
                 if key.kind != KeyEventKind::Release {
                     input_actions.extend(app.handle_input(
-                        map_input(key.code, key.modifiers),
+                        map_input(key.code, key.modifiers, app.is_search_editing()),
                         started.elapsed().as_millis() as u64,
                         usize::from(terminal.size()?.height),
                         usize::from(terminal.size()?.width),
@@ -187,12 +187,22 @@ fn execute_actions(
     Ok(())
 }
 
-fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
+fn map_input(code: KeyCode, modifiers: KeyModifiers, search_editing: bool) -> AppInput {
+    if search_editing {
+        return match code {
+            KeyCode::Enter => AppInput::Enter,
+            KeyCode::Esc => AppInput::Escape,
+            KeyCode::Backspace => AppInput::SearchBackspace,
+            KeyCode::Char(character) => AppInput::SearchChar(character),
+            _ => AppInput::Other,
+        };
+    }
     match code {
         KeyCode::Char('q') => AppInput::Quit,
         KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
         KeyCode::Char('r') => AppInput::Rescan,
         KeyCode::Char('p') => AppInput::JumpToPorts,
+        KeyCode::Char('/') => AppInput::StartSearch,
         KeyCode::Tab => AppInput::NextTab,
         KeyCode::Backspace => AppInput::SearchBackspace,
         KeyCode::Up => AppInput::MoveUp,
@@ -312,5 +322,36 @@ impl PortScanSupervisor {
             let outcome = scan_ports_once(request_id, mount_table.as_ref());
             let _ = tx.send((request_id, outcome, SystemTime::now()));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::KeyModifiers;
+
+    use super::*;
+
+    #[test]
+    fn search_editing_treats_commands_and_digits_as_text() {
+        assert_eq!(
+            map_input(KeyCode::Char('q'), KeyModifiers::empty(), true),
+            AppInput::SearchChar('q')
+        );
+        assert_eq!(
+            map_input(KeyCode::Char('5'), KeyModifiers::empty(), true),
+            AppInput::SearchChar('5')
+        );
+        assert_eq!(
+            map_input(KeyCode::Char('p'), KeyModifiers::empty(), true),
+            AppInput::SearchChar('p')
+        );
+    }
+
+    #[test]
+    fn slash_starts_search_outside_editing() {
+        assert_eq!(
+            map_input(KeyCode::Char('/'), KeyModifiers::empty(), false),
+            AppInput::StartSearch
+        );
     }
 }

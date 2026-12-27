@@ -3,8 +3,9 @@ use std::{path::Path, time::SystemTime};
 use crate::{
     correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
+    display::sanitize_path_bytes,
     domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
-    overview::{build_overview, OverviewMeasurement, OverviewModel},
+    overview::{build_overview, category_name, OverviewMeasurement, OverviewModel},
     port_detail::port_detail_lines,
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
@@ -19,6 +20,7 @@ pub enum AppInput {
     Rescan,
     NextTab,
     JumpToPorts,
+    StartSearch,
     SearchChar(char),
     SearchBackspace,
     MoveUp,
@@ -57,6 +59,8 @@ impl AppTab {
 pub struct InteractionState {
     pub tab: AppTab,
     pub search: String,
+    pub search_edit: String,
+    pub search_editing: bool,
     pub selected_category: Option<ArtifactKind>,
     pub storage_kind_filter: Option<ArtifactKind>,
     pub selection_key: Option<String>,
@@ -79,6 +83,16 @@ pub struct PortsReturnState {
     pub detail_scroll: usize,
 }
 
+impl InteractionState {
+    pub fn active_search(&self) -> &str {
+        if self.search_editing {
+            &self.search_edit
+        } else {
+            &self.search
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactPresentation {
     pub artifact: Artifact,
@@ -87,6 +101,20 @@ pub struct ArtifactPresentation {
     pub size_partial: bool,
     pub time_partial: bool,
     pub related_listeners: Vec<Listener>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverviewSearchRow {
+    Artifact(String),
+    Listener(String),
+}
+
+impl OverviewSearchRow {
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Artifact(key) | Self::Listener(key) => key,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +162,10 @@ impl AppController {
             interaction: InteractionState::default(),
             quitting: false,
         }
+    }
+
+    pub fn is_search_editing(&self) -> bool {
+        self.interaction.search_editing
     }
 
     pub fn startup(&mut self) -> Vec<AppAction> {
@@ -211,6 +243,11 @@ impl AppController {
                 }
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
+            AppInput::StartSearch => {
+                self.interaction.search_editing = true;
+                self.interaction.search_edit = self.interaction.search.clone();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
             AppInput::JumpToPorts => {
                 if matches!(self.interaction.tab, AppTab::Overview | AppTab::Storage)
                     && !matches!(self.runtime.ports, Observation::Stale { .. })
@@ -249,11 +286,17 @@ impl AppController {
                 Vec::new()
             }
             AppInput::SearchChar(character) => {
-                self.interaction.search.push(character);
+                if !self.interaction.search_editing {
+                    return Vec::new();
+                }
+                self.interaction.search_edit.push(character);
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::SearchBackspace => {
-                self.interaction.search.pop();
+                if !self.interaction.search_editing {
+                    return Vec::new();
+                }
+                self.interaction.search_edit.pop();
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::MoveUp | AppInput::MoveDown => {
@@ -267,18 +310,44 @@ impl AppController {
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
                 if self.interaction.tab == AppTab::Overview {
-                    let overview = self.snapshot().overview;
-                    let current = overview
-                        .categories
-                        .iter()
-                        .position(|category| category.kind == overview.selected_category)
-                        .unwrap_or(0);
-                    let next = if input == AppInput::MoveDown {
-                        (current + 1).min(overview.categories.len() - 1)
+                    let snapshot = self.snapshot();
+                    if !self.interaction.active_search().is_empty() {
+                        let rows = overview_search_rows(&snapshot);
+                        if rows.is_empty() {
+                            return Vec::new();
+                        }
+                        let current = self
+                            .interaction
+                            .selection_key
+                            .as_ref()
+                            .and_then(|key| rows.iter().position(|row| row.key() == key))
+                            .or(Some(0));
+                        let next = match (input, current) {
+                            (AppInput::MoveDown, Some(index)) => (index + 1).min(rows.len() - 1),
+                            (AppInput::MoveUp, Some(index)) => index.saturating_sub(1),
+                            _ => unreachable!(),
+                        };
+                        self.interaction.selection_key = Some(rows[next].key().to_string());
+                        let visible_rows = list_capacity(viewport_height);
+                        if next < self.interaction.scroll {
+                            self.interaction.scroll = next;
+                        } else if next >= self.interaction.scroll + visible_rows {
+                            self.interaction.scroll = next + 1 - visible_rows;
+                        }
                     } else {
-                        current.saturating_sub(1)
-                    };
-                    self.interaction.selected_category = Some(overview.categories[next].kind);
+                        let overview = snapshot.overview;
+                        let current = overview
+                            .categories
+                            .iter()
+                            .position(|category| category.kind == overview.selected_category)
+                            .unwrap_or(0);
+                        let next = if input == AppInput::MoveDown {
+                            (current + 1).min(overview.categories.len() - 1)
+                        } else {
+                            current.saturating_sub(1)
+                        };
+                        self.interaction.selected_category = Some(overview.categories[next].kind);
+                    }
                 } else if matches!(self.interaction.tab, AppTab::Storage | AppTab::Ports) {
                     let keys = if self.interaction.tab == AppTab::Storage {
                         self.current_storage_keys()
@@ -381,8 +450,46 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Enter => {
+                if self.interaction.search_editing {
+                    self.interaction.search = self.interaction.search_edit.clone();
+                    self.interaction.search_editing = false;
+                    self.interaction.search_edit.clear();
+                    self.interaction.selection_key = None;
+                    self.interaction.scroll = 0;
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if self.interaction.tab == AppTab::Overview {
-                    let selected = self.snapshot().overview.selected_category;
+                    let snapshot = self.snapshot();
+                    if !self.interaction.active_search().is_empty() {
+                        let rows = overview_search_rows(&snapshot);
+                        let selected = self
+                            .interaction
+                            .selection_key
+                            .as_ref()
+                            .and_then(|key| rows.iter().find(|row| row.key() == key))
+                            .or_else(|| rows.first());
+                        let Some(selected) = selected else {
+                            return Vec::new();
+                        };
+                        match selected {
+                            OverviewSearchRow::Artifact(key) => {
+                                self.interaction.tab = AppTab::Storage;
+                                self.interaction.storage_kind_filter = None;
+                                self.interaction.selection_key = Some(key.clone());
+                                self.interaction.detail_key = Some(key.clone());
+                            }
+                            OverviewSearchRow::Listener(key) => {
+                                self.interaction.tab = AppTab::Ports;
+                                self.interaction.port_key_filter = None;
+                                self.interaction.selection_key = Some(key.clone());
+                                self.interaction.detail_key = Some(key.clone());
+                            }
+                        }
+                        self.interaction.scroll = 0;
+                        self.interaction.detail_scroll = 0;
+                        return vec![AppAction::Render(Box::new(self.snapshot()))];
+                    }
+                    let selected = snapshot.overview.selected_category;
                     self.interaction.tab = AppTab::Storage;
                     self.interaction.storage_kind_filter = Some(selected);
                     self.interaction.selection_key = None;
@@ -424,8 +531,19 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Escape => {
+                if self.interaction.search_editing {
+                    self.interaction.search_editing = false;
+                    self.interaction.search_edit.clear();
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if self.interaction.detail_key.take().is_some() {
                     self.interaction.detail_scroll = 0;
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
+                if !self.interaction.search.is_empty() {
+                    self.interaction.search.clear();
+                    self.interaction.selection_key = None;
+                    self.interaction.scroll = 0;
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
                 if self.interaction.tab == AppTab::Ports {
@@ -442,10 +560,6 @@ impl AppController {
                         self.missing_listener = None;
                         return vec![AppAction::Render(Box::new(self.snapshot()))];
                     }
-                }
-                if !self.interaction.search.is_empty() {
-                    self.interaction.search.clear();
-                    return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
                 Vec::new()
             }
@@ -639,6 +753,7 @@ impl AppController {
                         self.interaction
                             .storage_kind_filter
                             .is_none_or(|kind| item.artifact.kind == kind)
+                            && artifact_matches_search(item, self.interaction.active_search())
                     })
                     .collect::<Vec<_>>();
                 let selected_key = self
@@ -684,13 +799,14 @@ impl AppController {
         listeners.sort_by(|left, right| left.key.cmp(&right.key));
         let mut keys = listeners
             .iter()
-            .map(listener_key)
-            .filter(|key| {
+            .filter(|listener| {
                 self.interaction
                     .port_key_filter
                     .as_ref()
-                    .is_none_or(|filter| filter.contains(key))
+                    .is_none_or(|filter| filter.contains(&listener_key(listener)))
+                    && listener_matches_search(listener, self.interaction.active_search())
             })
+            .map(listener_key)
             .collect::<Vec<_>>();
         if let Some(missing) = &self.missing_listener {
             keys.push(listener_key(missing));
@@ -699,33 +815,23 @@ impl AppController {
     }
 
     fn current_storage_keys(&self) -> Vec<String> {
-        let mut artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
-        sort_artifacts(&mut artifacts);
-        artifacts
+        self.snapshot()
+            .artifacts
             .iter()
-            .filter(|artifact| {
+            .filter(|item| {
                 self.interaction
                     .storage_kind_filter
-                    .is_none_or(|kind| artifact.kind == kind)
+                    .is_none_or(|kind| item.artifact.kind == kind)
+                    && artifact_matches_search(item, self.interaction.active_search())
             })
-            .map(|artifact| artifact_key(&artifact.path))
+            .map(|item| artifact_key(&item.artifact.path))
             .collect()
     }
 
     fn current_list_len(&self) -> usize {
         match self.interaction.tab {
             AppTab::Overview => 3,
-            AppTab::Storage => {
-                let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
-                artifacts
-                    .iter()
-                    .filter(|artifact| {
-                        self.interaction
-                            .storage_kind_filter
-                            .is_none_or(|kind| artifact.kind == kind)
-                    })
-                    .count()
-            }
+            AppTab::Storage => self.current_storage_keys().len(),
             AppTab::Ports => self
                 .runtime
                 .ports
@@ -827,6 +933,71 @@ fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<
     }
 }
 
+pub fn overview_search_rows(snapshot: &RenderSnapshot) -> Vec<OverviewSearchRow> {
+    let query = snapshot.interaction.active_search();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = snapshot
+        .artifacts
+        .iter()
+        .filter(|item| artifact_matches_search(item, query))
+        .map(|item| OverviewSearchRow::Artifact(artifact_key(&item.artifact.path)))
+        .collect::<Vec<_>>();
+    let mut listeners = snapshot
+        .ports
+        .value()
+        .map(|listeners| listeners.to_vec())
+        .unwrap_or_default();
+    listeners.sort_by(|left, right| left.key.cmp(&right.key));
+    rows.extend(
+        listeners
+            .iter()
+            .filter(|listener| listener_matches_search(listener, query))
+            .map(|listener| OverviewSearchRow::Listener(listener_key(listener))),
+    );
+    rows
+}
+
+pub fn artifact_matches_search(item: &ArtifactPresentation, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let query = query.to_lowercase();
+    let mut values = vec![
+        sanitize_path_bytes(&item.artifact.path),
+        category_name(item.artifact.kind).to_string(),
+    ];
+    for listener in &item.related_listeners {
+        if let Some(name) = &listener.process_name {
+            values.push(name.clone());
+        }
+        values.push(listener.key.pid.to_string());
+        values.push(listener.key.port.to_string());
+    }
+    values
+        .iter()
+        .any(|value| value.to_lowercase().contains(&query))
+}
+
+pub fn listener_matches_search(listener: &Listener, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let query = query.to_lowercase();
+    let mut values = vec![
+        listener.key.address.to_string(),
+        listener.key.port.to_string(),
+        listener.key.pid.to_string(),
+    ];
+    if let Some(name) = &listener.process_name {
+        values.push(name.clone());
+    }
+    values
+        .iter()
+        .any(|value| value.to_lowercase().contains(&query))
+}
+
 pub fn listener_key(listener: &Listener) -> String {
     let key = &listener.key;
     format!(
@@ -846,21 +1017,6 @@ pub fn artifact_key(path: &Path) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn sort_artifacts(artifacts: &mut [Artifact]) {
-    artifacts.sort_by(|left, right| {
-        right
-            .size
-            .lower_bound()
-            .cmp(&left.size.lower_bound())
-            .then_with(|| {
-                left.path
-                    .as_os_str()
-                    .as_encoded_bytes()
-                    .cmp(right.path.as_os_str().as_encoded_bytes())
-            })
-    });
 }
 
 pub fn list_capacity(viewport_height: usize) -> usize {
@@ -962,7 +1118,9 @@ mod tests {
         app.startup();
         let before_generation = app.runtime.disk_generation;
 
+        app.handle_input(AppInput::StartSearch, 0, 24, 80);
         let search = app.handle_input(AppInput::SearchChar('n'), 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
         let tab = app.handle_input(AppInput::NextTab, 0, 24, 80);
 
         assert!(search
@@ -1421,6 +1579,93 @@ mod tests {
         let without_notice = app.detail_max_scroll(5, 10);
 
         assert_eq!(with_notice, without_notice + 1);
+    }
+
+    fn app_with_searchable_artifact_and_port() -> AppController {
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact: artifact(
+                "/repo/アプリ-5173/node_modules",
+                Some("/repo/アプリ-5173"),
+                ByteCount::Exact(100),
+                0,
+            ),
+        });
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+        let mut related = listener(5173, Some("/repo/アプリ-5173"));
+        related.process_name = Some("node".to_string());
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![related],
+            },
+            T0,
+        );
+        app
+    }
+
+    #[test]
+    fn search_edit_commits_q_and_digits_and_escape_stages_are_distinct() {
+        let mut app = AppController::new();
+        app.handle_input(AppInput::StartSearch, 0, 24, 80);
+        app.handle_input(AppInput::SearchChar('q'), 0, 24, 80);
+        app.handle_input(AppInput::SearchChar('5'), 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert_eq!(app.interaction.search, "q5");
+
+        app.handle_input(AppInput::StartSearch, 0, 24, 80);
+        app.handle_input(AppInput::SearchChar('x'), 0, 24, 80);
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.search, "q5");
+        assert!(!app.interaction.search_editing);
+
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.search, "");
+    }
+
+    #[test]
+    fn overview_search_splits_storage_and_ports_and_opens_details() {
+        let mut app = app_with_searchable_artifact_and_port();
+        app.handle_input(AppInput::StartSearch, 0, 24, 80);
+        for character in "5173".chars() {
+            app.handle_input(AppInput::SearchChar(character), 0, 24, 80);
+        }
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        let rows = overview_search_rows(&app.snapshot());
+        assert_eq!(rows.len(), 2);
+        assert!(matches!(rows[0], OverviewSearchRow::Artifact(_)));
+        assert!(matches!(rows[1], OverviewSearchRow::Listener(_)));
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        assert!(app.interaction.detail_key.is_some());
+
+        let mut app = app_with_searchable_artifact_and_port();
+        app.interaction.search = "5173".to_string();
+        app.handle_input(AppInput::MoveDown, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+        assert!(app.interaction.detail_key.is_some());
+    }
+
+    #[test]
+    fn japanese_and_process_values_are_searchable() {
+        let app = app_with_searchable_artifact_and_port();
+        let snapshot = app.snapshot();
+        let artifact = snapshot.artifacts.first().unwrap();
+        let listener = snapshot.ports.value().unwrap().first().unwrap();
+
+        assert!(artifact_matches_search(artifact, "アプリ"));
+        assert!(artifact_matches_search(artifact, "node"));
+        assert!(artifact_matches_search(artifact, "5173"));
+        assert!(listener_matches_search(listener, "node"));
+        assert!(listener_matches_search(listener, "5173"));
     }
 
     #[test]
