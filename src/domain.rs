@@ -211,7 +211,25 @@ pub struct EndpointKey {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+impl PartialOrd for EndpointKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for EndpointKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.port
+            .cmp(&other.port)
+            .then_with(|| self.pid.cmp(&other.pid))
+            .then_with(|| self.start_token.cmp(&other.start_token))
+            .then_with(|| self.address_family.cmp(&other.address_family))
+            .then_with(|| self.address.cmp(&other.address))
+            .then_with(|| self.scope_id.cmp(&other.scope_id))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AddressFamily {
     Ipv4,
     Ipv6,
@@ -340,5 +358,29 @@ mod tests {
             artifact.latest_modified.completeness,
             Completeness::Complete
         );
+    }
+    #[test]
+    fn endpoint_keys_order_by_port_before_address() {
+        let mut keys = [
+            EndpointKey {
+                pid: 10,
+                start_token: "start".to_string(),
+                address_family: AddressFamily::Ipv4,
+                address: IpAddr::from([10, 0, 0, 2]),
+                scope_id: None,
+                port: 9000,
+            },
+            EndpointKey {
+                pid: 10,
+                start_token: "start".to_string(),
+                address_family: AddressFamily::Ipv4,
+                address: IpAddr::from([192, 0, 2, 1]),
+                scope_id: None,
+                port: 8000,
+            },
+        ];
+        keys.sort();
+        assert_eq!(keys[0].port, 8000);
+        assert_eq!(keys[1].port, 9000);
     }
 }

@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod candidates;
 pub mod cli;
+pub mod correlation;
 pub mod detect;
 pub mod domain;
 pub mod linux_ports;

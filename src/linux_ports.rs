@@ -460,34 +460,6 @@ pub fn scan_current_linux_listeners() -> io::Result<LinuxPortsReport> {
     ))
 }
 
-trait EndpointKeyOrder {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering;
-}
-
-impl EndpointKeyOrder for EndpointKey {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (
-            self.pid,
-            &self.start_token,
-            self.port,
-            address_sort_key(self.address),
-        )
-            .cmp(&(
-                other.pid,
-                &other.start_token,
-                other.port,
-                address_sort_key(other.address),
-            ))
-    }
-}
-
-fn address_sort_key(address: IpAddr) -> (u8, Vec<u8>) {
-    match address {
-        IpAddr::V4(value) => (4, value.octets().to_vec()),
-        IpAddr::V6(value) => (6, value.octets().to_vec()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
