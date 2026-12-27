@@ -119,7 +119,12 @@ impl AppController {
         actions
     }
 
-    pub fn handle_input(&mut self, input: AppInput, now_ms: u64) -> Vec<AppAction> {
+    pub fn handle_input(
+        &mut self,
+        input: AppInput,
+        now_ms: u64,
+        viewport_height: usize,
+    ) -> Vec<AppAction> {
         match input {
             AppInput::Quit => {
                 self.quitting = true;
@@ -191,10 +196,11 @@ impl AppController {
                     return Vec::new();
                 }
                 let max_scroll = self.current_list_len().saturating_sub(1);
+                let page = list_capacity(viewport_height);
                 self.interaction.scroll = if input == AppInput::PageDown {
-                    (self.interaction.scroll + 10).min(max_scroll)
+                    (self.interaction.scroll + page).min(max_scroll)
                 } else {
-                    self.interaction.scroll.saturating_sub(10)
+                    self.interaction.scroll.saturating_sub(page)
                 };
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
@@ -396,6 +402,10 @@ fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<
     }
 }
 
+pub fn list_capacity(viewport_height: usize) -> usize {
+    viewport_height.saturating_sub(7).max(1)
+}
+
 fn effect_action(effect: RuntimeEffect) -> Option<AppAction> {
     match effect {
         RuntimeEffect::StartDiskScan { generation } => {
@@ -483,8 +493,8 @@ mod tests {
         app.startup();
         let before_generation = app.runtime.disk_generation;
 
-        let search = app.handle_input(AppInput::SearchChar('n'), 0);
-        let tab = app.handle_input(AppInput::NextTab, 0);
+        let search = app.handle_input(AppInput::SearchChar('n'), 0, 24);
+        let tab = app.handle_input(AppInput::NextTab, 0, 24);
 
         assert!(search
             .iter()
@@ -502,8 +512,8 @@ mod tests {
         let mut app = AppController::new();
         app.startup();
 
-        let first = app.handle_input(AppInput::Rescan, 0);
-        let second = app.handle_input(AppInput::Rescan, 1);
+        let first = app.handle_input(AppInput::Rescan, 0, 24);
+        let second = app.handle_input(AppInput::Rescan, 1, 24);
 
         assert!(first.contains(&AppAction::CancelDiskScan { generation: 1 }));
         assert!(first.contains(&AppAction::StartDiskScan { generation: 2 }));
@@ -569,7 +579,7 @@ mod tests {
     fn quit_cancels_active_work_and_stops() {
         let mut app = AppController::new();
         app.startup();
-        let actions = app.handle_input(AppInput::Quit, 0);
+        let actions = app.handle_input(AppInput::Quit, 0, 24);
 
         assert!(actions.contains(&AppAction::CancelDiskScan { generation: 1 }));
         assert!(actions.contains(&AppAction::CancelPortsScan { request_id: 1 }));
@@ -606,7 +616,7 @@ mod tests {
             Some(std::path::Path::new("/repo/app/target"))
         );
 
-        app.handle_input(AppInput::Enter, 0);
+        app.handle_input(AppInput::Enter, 0, 24);
         assert_eq!(app.interaction.tab, AppTab::Storage);
         assert_eq!(
             app.interaction.storage_kind_filter,
@@ -618,10 +628,10 @@ mod tests {
     fn storage_and_ports_lists_can_scroll_to_later_rows() {
         let mut app = AppController::new();
         app.startup();
-        app.handle_input(AppInput::Enter, 0);
+        app.handle_input(AppInput::Enter, 0, 24);
         assert_eq!(app.interaction.tab, AppTab::Storage);
 
-        app.handle_input(AppInput::PageDown, 0);
+        app.handle_input(AppInput::PageDown, 0, 24);
         assert_eq!(app.interaction.scroll, 0);
 
         for index in 0..25 {
@@ -636,13 +646,13 @@ mod tests {
                 artifact,
             });
         }
-        app.handle_input(AppInput::PageDown, 0);
-        assert_eq!(app.interaction.scroll, 10);
-        app.handle_input(AppInput::PageDown, 0);
-        assert_eq!(app.interaction.scroll, 20);
-        app.handle_input(AppInput::PageDown, 0);
+        app.handle_input(AppInput::PageDown, 0, 15);
+        assert_eq!(app.interaction.scroll, 8);
+        app.handle_input(AppInput::PageDown, 0, 15);
+        assert_eq!(app.interaction.scroll, 16);
+        app.handle_input(AppInput::PageDown, 0, 15);
         assert_eq!(app.interaction.scroll, 24);
-        app.handle_input(AppInput::MoveUp, 0);
+        app.handle_input(AppInput::MoveUp, 0, 15);
         assert_eq!(app.interaction.scroll, 23);
     }
 

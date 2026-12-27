@@ -69,6 +69,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                     input_actions.extend(app.handle_input(
                         map_input(key.code, key.modifiers),
                         started.elapsed().as_millis() as u64,
+                        usize::from(terminal.size()?.height),
                     ));
                 }
             }

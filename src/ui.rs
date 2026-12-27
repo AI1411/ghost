@@ -10,7 +10,7 @@ use ratatui::{
 };
 
 use crate::{
-    app::{AppTab, RenderSnapshot},
+    app::{list_capacity, AppTab, RenderSnapshot},
     display::{sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle},
     domain::{ByteCount, Observation},
     overview::category_name,
@@ -182,7 +182,7 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
                 .is_none_or(|kind| item.artifact.kind == kind)
         })
         .collect::<Vec<_>>();
-    let capacity = height.saturating_sub(7).max(1);
+    let capacity = list_capacity(height);
     let scroll = snapshot
         .interaction
         .scroll
@@ -230,7 +230,7 @@ fn artifact_line(item: &crate::app::ArtifactPresentation, width: usize) -> Strin
 fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
     let mut lines = vec!["PORTS".to_string()];
     if let Some(listeners) = snapshot.ports.value() {
-        let capacity = height.saturating_sub(7).max(1);
+        let capacity = list_capacity(height);
         let scroll = snapshot
             .interaction
             .scroll
