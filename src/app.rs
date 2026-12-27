@@ -3341,8 +3341,9 @@ mod tests {
         assert_eq!(app.runtime.ports, before);
     }
 
-    fn stoppable_listener(port: u16) -> Listener {
-        let mut item = listener(port, None);
+    fn stoppable_listener() -> (std::net::TcpListener, Listener) {
+        let socket = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut item = listener(socket.local_addr().unwrap().port(), None);
         item.key.pid = std::process::id();
         item.key.start_token = "stable-test-start".to_string();
         item.owner_uid = Some(unsafe { libc::geteuid() });
@@ -3350,7 +3351,7 @@ mod tests {
         item.working_directory =
             Measurement::complete(std::env::current_dir().unwrap().canonicalize().unwrap());
         item.started_at = Measurement::complete(SystemTime::now());
-        item
+        (socket, item)
     }
 
     fn fake_process_stop_executor(
@@ -3385,7 +3386,8 @@ mod tests {
 
     #[test]
     fn process_stop_review_starts_on_cancel_and_cancel_executes_nothing() {
-        let mut app = process_stop_app(stoppable_listener(49152));
+        let (_socket, item) = stoppable_listener();
+        let mut app = process_stop_app(item);
 
         app.handle_input(AppInput::OpenProcessStopReview, 0, 24, 80);
         let review = app.interaction.process_stop_review.as_ref().unwrap();
@@ -3402,7 +3404,8 @@ mod tests {
 
     #[test]
     fn process_stop_confirmation_executes_once_and_shows_result_before_closing() {
-        let mut app = process_stop_app(stoppable_listener(49153));
+        let (_socket, item) = stoppable_listener();
+        let mut app = process_stop_app(item);
 
         app.handle_input(AppInput::OpenProcessStopReview, 0, 24, 80);
         app.handle_input(AppInput::MoveRight, 0, 24, 80);
@@ -3421,7 +3424,7 @@ mod tests {
 
     #[test]
     fn process_stop_unavailable_identity_never_executes() {
-        let mut item = stoppable_listener(49154);
+        let (_socket, mut item) = stoppable_listener();
         item.started_at = Measurement::unknown();
         let mut app = process_stop_app(item);
 
@@ -3440,10 +3443,10 @@ mod tests {
 
     #[test]
     fn process_stop_uses_the_open_detail_instead_of_a_changed_search_selection() {
-        let detailed = stoppable_listener(49155);
-        let mut searched = stoppable_listener(49156);
-        searched.key.pid = detailed.key.pid;
-        searched.key.start_token = detailed.key.start_token.clone();
+        let (_detail_socket, detailed) = stoppable_listener();
+        let mut searched = detailed.clone();
+        searched.key.port = detailed.key.port.wrapping_add(1);
+        searched.key.start_token = format!("{}-searched", detailed.key.start_token);
         let mut app = process_stop_app(detailed.clone());
         app.handle_ports_result(
             1,

@@ -23,6 +23,7 @@ pub struct ProcessStopTarget {
     pub project_boundary: Option<PathBuf>,
     pub started_at: SystemTime,
     pub identity: ProcessIdentity,
+    pub linux_socket_inode: Option<u64>,
     pub selected_at: SystemTime,
 }
 
@@ -120,6 +121,7 @@ pub fn capture_stop_target(
             "stable process identity is unavailable".to_string(),
         )
     })?;
+    let linux_socket_inode = capture_linux_socket_inode(listener.key.pid, &listener.key)?;
 
     Ok(ProcessStopTarget {
         endpoint: listener.key.clone(),
@@ -129,6 +131,7 @@ pub fn capture_stop_target(
         project_boundary: listener.project_boundary.clone(),
         started_at,
         identity,
+        linux_socket_inode,
         selected_at,
     })
 }
@@ -292,6 +295,26 @@ fn determine_post_state(target: &ProcessStopTarget, outcome: PortsOutcome) -> Pr
 }
 
 #[cfg(target_os = "linux")]
+fn capture_linux_socket_inode(
+    pid: u32,
+    endpoint: &EndpointKey,
+) -> Result<Option<u64>, ProcessStopCaptureError> {
+    linux_endpoint_inode(pid, endpoint)
+        .map(Some)
+        .ok_or(ProcessStopCaptureError::MissingIdentity(
+            "listener socket inode",
+        ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn capture_linux_socket_inode(
+    _pid: u32,
+    _endpoint: &EndpointKey,
+) -> Result<Option<u64>, ProcessStopCaptureError> {
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
 fn platform_process_stop_supported() -> bool {
     let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, std::process::id(), 0) };
     if pidfd < 0 {
@@ -382,6 +405,9 @@ fn platform_validate_and_signal(target: &ProcessStopTarget) -> PlatformSignalOut
     let Some(before_inode) = linux_endpoint_inode(target.endpoint.pid, &target.endpoint) else {
         return PlatformSignalOutcome::IdentityMismatch;
     };
+    if target.linux_socket_inode != Some(before_inode) {
+        return PlatformSignalOutcome::IdentityMismatch;
+    }
     let pidfd = linux_pidfd_open(target.endpoint.pid);
     if pidfd < 0 {
         let error = std::io::Error::last_os_error();
@@ -405,6 +431,7 @@ fn platform_validate_and_signal(target: &ProcessStopTarget) -> PlatformSignalOut
             || state.effective_uid != effective_uid
             || state.cwd.as_ref() != Some(&target.working_directory)
             || before_inode != after_inode
+            || target.linux_socket_inode != Some(after_inode)
         {
             return Err("process identity changed during verification".to_string());
         }
@@ -824,6 +851,7 @@ mod tests {
             project_boundary: None,
             started_at: UNIX_EPOCH,
             identity: ProcessIdentity::Linux { start_ticks: 1 },
+            linux_socket_inode: None,
             selected_at: UNIX_EPOCH,
         };
         let replacement = listener(11, 8080, "b", std::path::Path::new("/tmp"));
@@ -862,28 +890,7 @@ time.sleep(30)
         let mut port_line = String::new();
         stdout.read_line(&mut port_line).unwrap();
         let port = port_line.trim().parse::<u16>().unwrap();
-        let pid = child.id();
-        let identity = platform_identity_for_pid(pid).unwrap();
-        let target = ProcessStopTarget {
-            endpoint: EndpointKey {
-                pid,
-                start_token: match identity {
-                    ProcessIdentity::Linux { start_ticks } => start_ticks.to_string(),
-                    ProcessIdentity::Macos { .. } => "start".to_string(),
-                },
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
-            owner_uid: unsafe { libc::geteuid() },
-            process_name: Some("python3".to_string()),
-            working_directory: cwd,
-            project_boundary: None,
-            started_at: UNIX_EPOCH,
-            identity,
-            selected_at: UNIX_EPOCH,
-        };
+        let target = target_for_dedicated_child(&child, port, &cwd);
 
         let result = platform_validate_and_signal(&target);
 
@@ -952,21 +959,24 @@ while True:
     ) -> ProcessStopTarget {
         let pid = child.id();
         let identity = platform_identity_for_pid(pid).unwrap();
+        let endpoint = EndpointKey {
+            pid,
+            start_token: "dedicated-test-start".to_string(),
+            address_family: AddressFamily::Ipv4,
+            address: IpAddr::from([127, 0, 0, 1]),
+            scope_id: None,
+            port,
+        };
+        let linux_socket_inode = capture_linux_socket_inode(pid, &endpoint).unwrap();
         ProcessStopTarget {
-            endpoint: EndpointKey {
-                pid,
-                start_token: "dedicated-test-start".to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
+            endpoint,
             owner_uid: unsafe { libc::geteuid() },
             process_name: Some("python3".to_string()),
             working_directory: cwd.to_path_buf(),
             project_boundary: None,
             started_at: UNIX_EPOCH,
             identity,
+            linux_socket_inode,
             selected_at: UNIX_EPOCH,
         }
     }
@@ -1079,5 +1089,46 @@ while True:
         assert!(replacement.try_wait().unwrap().is_none());
         let _ = replacement.kill();
         let _ = replacement.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rebinding_the_same_endpoint_in_the_same_process_is_not_stopped() {
+        let pid = std::process::id();
+        let original = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = original.local_addr().unwrap().port();
+        let endpoint = EndpointKey {
+            pid,
+            start_token: "linux-rebind-test".to_string(),
+            address_family: AddressFamily::Ipv4,
+            address: IpAddr::from([127, 0, 0, 1]),
+            scope_id: None,
+            port,
+        };
+        let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let linux_socket_inode = capture_linux_socket_inode(pid, &endpoint).unwrap();
+        let target = ProcessStopTarget {
+            endpoint,
+            owner_uid: unsafe { libc::geteuid() },
+            process_name: Some("ghost-test".to_string()),
+            working_directory: cwd,
+            project_boundary: None,
+            started_at: UNIX_EPOCH,
+            identity: platform_identity_for_pid(pid).unwrap(),
+            linux_socket_inode,
+            selected_at: UNIX_EPOCH,
+        };
+        let listener = scanned_listener(&target);
+        drop(original);
+        let replacement =
+            std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+
+        let report = execute_with_states(&target, vec![listener], Vec::new());
+
+        assert_eq!(
+            report.status,
+            ProcessStopExecutionStatus::NotExecuted(ProcessStopHoldReason::IdentityMismatch)
+        );
+        drop(replacement);
     }
 }
