@@ -13,34 +13,51 @@ use crate::{
 pub fn storage_detail_lines(item: &ArtifactPresentation, width: usize) -> Vec<String> {
     let width = width.max(1);
     let artifact = &item.artifact;
-    let mut lines = vec!["STORAGE DETAIL".to_string()];
-    lines.extend(wrap_cells(
+    let mut lines = Vec::new();
+    push_detail_line(&mut lines, "STORAGE DETAIL", width);
+    push_detail_line(
+        &mut lines,
         &format!("Path: {}", sanitize_path_bytes(&artifact.path)),
         width,
-    ));
-    lines.push(format!("Kind: {}", category_name(artifact.kind)));
-    lines.push(format!("Size: {}", size_description(artifact.size)));
-    lines.extend(match artifact.latest_modified.value {
+    );
+    push_detail_line(
+        &mut lines,
+        &format!("Kind: {}", category_name(artifact.kind)),
+        width,
+    );
+    push_detail_line(
+        &mut lines,
+        &format!("Size: {}", size_description(artifact.size)),
+        width,
+    );
+    match artifact.latest_modified.value {
         Some(modified) => {
-            let mut output = vec![format!(
-                "Latest modified: {} ({})",
-                format_absolute_time(modified),
-                age_description(modified)
-            )];
+            push_detail_line(
+                &mut lines,
+                &format!(
+                    "Latest modified: {} ({})",
+                    format_absolute_time(modified),
+                    age_description(modified)
+                ),
+                width,
+            );
             if item.time_partial {
-                output.push(
-                    "Latest modified is partial; some entries could not be read.".to_string(),
+                push_detail_line(
+                    &mut lines,
+                    "Latest modified is partial; some entries could not be read.",
+                    width,
                 );
             }
-            output
         }
-        None => vec!["Latest modified: unknown".to_string()],
-    });
-    lines.push(format!(
-        "Detection: {}",
-        detection_name(&artifact.detection_reason)
-    ));
-    lines.extend(wrap_cells(
+        None => push_detail_line(&mut lines, "Latest modified: unknown", width),
+    }
+    push_detail_line(
+        &mut lines,
+        &format!("Detection: {}", detection_name(&artifact.detection_reason)),
+        width,
+    );
+    push_detail_line(
+        &mut lines,
         &format!(
             "Project boundary: {}",
             artifact
@@ -50,28 +67,39 @@ pub fn storage_detail_lines(item: &ArtifactPresentation, width: usize) -> Vec<St
                 .unwrap_or_else(|| "unknown".to_string())
         ),
         width,
-    ));
-    lines.push(format!("Judgments: {}", judgment_description(item)));
+    );
+    push_detail_line(
+        &mut lines,
+        &format!("Judgments: {}", judgment_description(item)),
+        width,
+    );
     if artifact.shared_files {
-        lines.push(
-            "Shared files: yes; hard-linked content is counted once across artifacts.".to_string(),
+        push_detail_line(
+            &mut lines,
+            "Shared files: yes; hard-linked content is counted once across artifacts.",
+            width,
         );
     }
     match artifact.size {
-        ByteCount::AtLeast(_) => lines.push(
-            "Size is a lower bound; unmeasured entries are missing, not free space.".to_string(),
+        ByteCount::AtLeast(_) => push_detail_line(
+            &mut lines,
+            "Size is a lower bound; unmeasured entries are missing, not free space.",
+            width,
         ),
-        ByteCount::Unknown => lines.push(
-            "Size is unknown because the measurement is missing; it is not free space.".to_string(),
+        ByteCount::Unknown => push_detail_line(
+            &mut lines,
+            "Size is unknown because the measurement is missing; it is not free space.",
+            width,
         ),
         ByteCount::Exact(_) => {}
     }
     if item.related_listeners.is_empty() {
-        lines.push("Related listeners: none".to_string());
+        push_detail_line(&mut lines, "Related listeners: none", width);
     } else {
-        lines.push("Related listeners:".to_string());
+        push_detail_line(&mut lines, "Related listeners:", width);
         for listener in &item.related_listeners {
-            lines.extend(wrap_cells(
+            push_detail_line(
+                &mut lines,
                 &format!(
                     "- :{} {}(pid {}) at {}",
                     listener.key.port,
@@ -84,10 +112,14 @@ pub fn storage_detail_lines(item: &ArtifactPresentation, width: usize) -> Vec<St
                     listener.key.address
                 ),
                 width,
-            ));
+            );
         }
     }
     lines
+}
+
+fn push_detail_line(lines: &mut Vec<String>, text: &str, width: usize) {
+    lines.extend(wrap_cells(text, width));
 }
 
 fn size_description(size: ByteCount) -> String {
@@ -226,12 +258,21 @@ mod tests {
 
         assert!(lines.contains("1970-01-01 00:00:00 UTC"));
         assert!(lines.contains("lower bound"));
-        assert!(lines.contains("unmeasured entries are missing, not free space"));
-        assert!(lines.contains("OLD (5184000s old, threshold 5184000s)"));
-        assert!(lines.contains("LARGE (2147483648 bytes lower bound"));
-        assert!(lines.contains("hard-linked content is counted once"));
-        assert!(lines.contains(":3000 node(pid 42)"));
+        let flattened = lines.replace('\n', "");
+        assert!(flattened.contains("unmeasured entries are missing, not free space"));
+        assert!(flattened.contains("OLD (5184000s old, threshold 5184000s)"));
+        assert!(flattened.contains("LARGE (2147483648 bytes lower bound"));
+        assert!(flattened.contains("hard-linked content is counted once"));
+        assert!(flattened.contains(":3000 node(pid 42)"));
         assert!(!lines.contains("解放可能"));
+
+        let narrow_lines = storage_detail_lines(
+            &presentation(ByteCount::AtLeast(2 * 1024 * 1024 * 1024)),
+            20,
+        );
+        assert!(narrow_lines
+            .iter()
+            .all(|line| unicode_width::UnicodeWidthStr::width(line.as_str()) <= 20));
     }
 
     #[test]
@@ -242,6 +283,6 @@ mod tests {
 
         assert!(lines.contains("Size: unknown"));
         assert!(lines.contains("Latest modified: unknown"));
-        assert!(lines.contains("measurement is missing"));
+        assert!(lines.replace('\n', "").contains("measurement is missing"));
     }
 }
