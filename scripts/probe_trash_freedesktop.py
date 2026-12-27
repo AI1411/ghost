@@ -43,7 +43,7 @@ def unique_destination(trash, name):
             descriptor = os.open(info_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             continue
-        if not (files / candidate).exists():
+        if not os.path.lexists(files / candidate):
             return files / candidate, info_path, descriptor
         os.close(descriptor)
         info_path.unlink()
@@ -193,6 +193,11 @@ def main():
         results.append("trash_unsupported=pass")
     finally:
         shutil.rmtree(base, ignore_errors=True)
+
+    if os.environ.get("REQUIRE_CROSS_MOUNT") == "1" and any(
+        result.startswith("cross_mount=skipped") for result in results
+    ):
+        raise RuntimeError("cross-mount validation was skipped")
 
     for result in results:
         print(result)

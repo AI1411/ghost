@@ -7,7 +7,7 @@
 | OS | 採用する方法 | 採用しない方法 |
 | --- | --- | --- |
 | macOS | Foundation の `FileManager.trashItem(at:resultingItemURL:)`。返却された `resultingItemURL` を結果確認に使う | パスを自分で組み立てた `rename` への置き換え。FileProvider 領域やボリューム別ゴミ箱を OS が処理できなくなるため |
-| Linux | freedesktop Trash Specification 1.0 の `Trash/files`・`Trash/info` を自分で扱い、移動は `renameat2(..., RENAME_NOREPLACE)` | XDG Desktop Portal の `TrashFile`。fd ベースで同一性には有利だが、headless 環境では portal/D-Bus が存在しないことがあり、返り値は成功可否だけで移動先を取得できないため。未保守化した `trash` crate も採用しない |
+| Linux | freedesktop Trash Specification 1.0 のホームゴミ箱 `$XDG_DATA_HOME/Trash` の `files`・`info` を自分で扱い、移動は `renameat2(..., RENAME_NOREPLACE)`。初版では対象がホームゴミ箱と同じ device の場合だけ提供する | XDG Desktop Portal の `TrashFile`。fd ベースで同一性には有利だが、headless 環境では portal/D-Bus が存在しないことがあり、返り値は成功可否だけで移動先を取得できないため。未保守化した `trash` crate も採用しない |
 
 `renameat2` または `RENAME_NOREPLACE` が使えない Linux 環境では、ゴミ箱移動を提供しません。どの OS でも、ゴミ箱移動に失敗した対象を直接削除へ切り替えません。
 
@@ -45,11 +45,10 @@ macOS・Linux とも、実行直前の `lstat` と移動 API の間の競合を�
 ### Linux
 
 1. 対象とゴミ箱が同じ device 上にある。異なる device へのコピーは行わない。
-2. `$XDG_DATA_HOME/Trash`、または同じマウントの `$topdir/.Trash/$uid` / `$topdir/.Trash-$uid` を使う。
-3. `$topdir/.Trash` を使う場合は、freedesktop 仕様どおり sticky bit があり、シンボリックリンクではないことを確認する。条件を満たさなければ使わない。
-4. `files`・`info` は実ディレクトリであり、シンボリックリンクではない。
-5. 名前衝突では、`.trashinfo` の排他作成と `renameat2(..., RENAME_NOREPLACE)` で既存のゴミ箱項目を上書きしない。
-6. `.trashinfo` に `Path` と `DeletionDate` を書く。`Path` はファイルシステムのバイト列を URL 形式でエスケープし、移動に失敗した場合は予約した `.trashinfo` を取り除く。
+2. `$XDG_DATA_HOME/Trash` だけを使う。freedesktop 仕様には `$topdir/.Trash/$uid` / `$topdir/.Trash-$uid` もあるが、sticky bit・シンボリックリンク・マウント解決の検証を増やさないため、初版では別 device への対応としては採用しない。
+3. `files`・`info` は実ディレクトリであり、シンボリックリンクではない。
+4. 名前衝突では、`.trashinfo` の排他作成と `renameat2(..., RENAME_NOREPLACE)` で既存のゴミ箱項目を上書きしない。
+5. `.trashinfo` に `Path` と `DeletionDate` を書く。`Path` はファイルシステムのバイト列を URL 形式でエスケープし、移動に失敗した場合は予約した `.trashinfo` を取り除く。
 
 ## 検証結果
 
