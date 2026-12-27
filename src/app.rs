@@ -520,7 +520,9 @@ impl AppController {
                 let page = if self.interaction.tab == AppTab::Storage {
                     storage_list_capacity(viewport_height)
                 } else {
-                    list_capacity(viewport_height)
+                    ports_list_capacity(viewport_height)
+                        .saturating_sub(1)
+                        .max(1)
                 };
                 if matches!(self.interaction.tab, AppTab::Storage | AppTab::Ports) {
                     let keys = if self.interaction.tab == AppTab::Storage {
@@ -2248,7 +2250,7 @@ mod tests {
     fn ports_selection_scrolls_when_it_reaches_the_last_visible_row() {
         let mut app = AppController::new();
         app.startup();
-        let listeners = (0..20)
+        let listeners = (0..40)
             .map(|index| {
                 let mut item = listener(3000 + index, None);
                 item.key.pid = index as u32 + 1;
@@ -2265,6 +2267,13 @@ mod tests {
         }
 
         assert_eq!(app.interaction.scroll, 1);
+
+        app.handle_input(AppInput::PageDown, 0, 24, 80);
+        assert_eq!(
+            app.interaction.selection_key,
+            app.current_port_keys().get(31).cloned()
+        );
+        assert_eq!(app.interaction.scroll, 16);
     }
 
     #[test]
