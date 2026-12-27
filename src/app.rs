@@ -26,6 +26,7 @@ pub enum AppInput {
     CycleSort,
     ShowDiagnostics,
     ShowHelp,
+    Resize,
     SearchChar(char),
     SearchBackspace,
     MoveUp,
@@ -763,6 +764,7 @@ impl AppController {
                 }
                 Vec::new()
             }
+            AppInput::Resize => vec![AppAction::Render(Box::new(self.snapshot()))],
             AppInput::Other => Vec::new(),
         }
     }
@@ -2452,6 +2454,23 @@ mod tests {
         }
         let max_scroll = app.overlay_max_scroll(24, 80);
         assert_eq!(app.interaction.overlay_scroll, max_scroll);
+    }
+
+    #[test]
+    fn resize_redraws_without_changing_selection_or_filters() {
+        let mut app = AppController::new();
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.selection_key = Some("selected".to_string());
+        app.interaction.storage_kind_filters = vec![ArtifactKind::Dependencies];
+
+        let actions = app.handle_input(AppInput::Resize, 0, 18, 60);
+
+        assert!(matches!(actions.first(), Some(AppAction::Render(_))));
+        assert_eq!(app.interaction.selection_key, Some("selected".to_string()));
+        assert_eq!(
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::Dependencies]
+        );
     }
 
     #[test]

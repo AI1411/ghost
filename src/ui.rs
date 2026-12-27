@@ -416,15 +416,34 @@ fn overview_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -
         } else {
             "--".to_string()
         };
-        format!(
-            "{} {:<13} {:<22} {:>10} {:>5} {:>4}",
-            marker,
-            category_name(category.kind),
-            share,
-            format_byte_count(category.total),
-            category.artifact_count,
-            category.old_count
-        )
+        if width < 80 {
+            format!(
+                "{} {:<13} {:>10} {:>5}",
+                marker,
+                category_name(category.kind),
+                format_byte_count(category.total),
+                category.artifact_count,
+            )
+        } else if width < 104 {
+            format!(
+                "{} {:<13} {:>10} {:>5} {:>4}",
+                marker,
+                category_name(category.kind),
+                format_byte_count(category.total),
+                category.artifact_count,
+                category.old_count
+            )
+        } else {
+            format!(
+                "{} {:<13} {:<22} {:>10} {:>5} {:>4}",
+                marker,
+                category_name(category.kind),
+                share,
+                format_byte_count(category.total),
+                category.artifact_count,
+                category.old_count
+            )
+        }
     }));
     lines.push(String::new());
     if let Some(largest) = overview.selected_largest() {
@@ -833,13 +852,23 @@ fn artifact_line(
     } else {
         " "
     };
-    format!(
-        "{} {} {:>10} {:>7} {}",
-        marker,
-        path,
-        size,
-        artifact_age(item),
-        labels
+    if width < 80 {
+        return truncate_cells(&format!("{marker} {path} {size:>10}"), width);
+    }
+    if width < 104 {
+        let labels = truncate_cells(&labels, 24);
+        return truncate_cells(&format!("{marker} {path} {size:>10} {labels}"), width);
+    }
+    truncate_cells(
+        &format!(
+            "{} {} {:>10} {:>7} {}",
+            marker,
+            path,
+            size,
+            artifact_age(item),
+            labels
+        ),
+        width,
     )
 }
 
@@ -1029,6 +1058,27 @@ fn listener_row(
     } else {
         "—"
     };
+    if width < 80 {
+        let endpoint_width = width.saturating_sub(32).max(10);
+        let endpoint = truncate_cells_middle(&endpoint, endpoint_width);
+        let process = truncate_cells(&process, 10);
+        return truncate_cells(
+            &format!(
+                "{marker} {endpoint} {process:<10} {:>5} {signal}",
+                listener.key.pid
+            ),
+            width,
+        );
+    }
+    if width < 104 {
+        return truncate_cells(
+            &format!(
+                "{marker}{endpoint:<21} {process:<12} {:>5} {:>6} {signal}",
+                listener.key.pid, uptime
+            ),
+            width,
+        );
+    }
     truncate_cells(
         &format!(
             "{marker}{endpoint:<21} {process:<12} {:>5} {:>6} {:<5} {signal}",
@@ -1166,6 +1216,101 @@ mod tests {
         assert_eq!(format_elapsed(60), "1m");
         assert_eq!(format_elapsed(3_600), "1h");
         assert_eq!(format_elapsed(86_400), "1d");
+    }
+
+    fn japanese_artifact_app() -> crate::app::AppController {
+        use crate::{
+            disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+            domain::{
+                Artifact, ArtifactKind, ByteCount, Completeness, DetectionReason, Measurement,
+            },
+        };
+        use std::{path::PathBuf, time::Duration};
+
+        let mut app = crate::app::AppController::new();
+        app.startup();
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact: Artifact {
+                path: PathBuf::from("/開発/非常に長いプロジェクト名/node_modules"),
+                kind: ArtifactKind::Dependencies,
+                detection_reason: DetectionReason::NodeModulesWithPackageJson,
+                size: ByteCount::Exact(1_073_741_824),
+                latest_modified: Measurement {
+                    value: Some(SystemTime::now() - Duration::from_secs(86_400)),
+                    completeness: Completeness::Complete,
+                },
+                shared_files: false,
+                project_boundary: None,
+            },
+        });
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 1,
+            completion: DiskWorkerCompletion::Success,
+        });
+        app
+    }
+
+    #[test]
+    fn test_backend_renders_japanese_paths_at_reference_and_small_sizes() {
+        use ratatui::{backend::TestBackend, Terminal};
+
+        let app = japanese_artifact_app();
+        let mut snapshot = app.snapshot();
+        snapshot.interaction.tab = AppTab::Storage;
+        snapshot.interaction.selection_key = snapshot
+            .artifacts
+            .first()
+            .map(|item| artifact_key(&item.artifact.path));
+
+        for (width, height) in [(104, 30), (80, 24), (60, 18)] {
+            let backend = TestBackend::new(width, height);
+            let mut terminal = Terminal::new(backend).unwrap();
+            terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+            let screen = terminal.backend().to_string();
+
+            assert!(
+                screen.contains("STORAGE"),
+                "missing storage at {width}x{height}"
+            );
+            if width == 104 {
+                assert!(
+                    screen.contains("開発"),
+                    "missing Japanese path at {width}x{height}"
+                );
+            } else {
+                assert!(
+                    screen.contains("…"),
+                    "missing truncation at {width}x{height}"
+                );
+            }
+            assert!(screen.contains(">") || screen.contains("›"));
+            assert!(
+                screen.contains("LARGE"),
+                "missing text state at {width}x{height}"
+            );
+        }
+
+        snapshot.interaction.detail_key = snapshot.interaction.selection_key.clone();
+        let backend = TestBackend::new(60, 18);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+        let detail_screen = terminal.backend().to_string();
+        assert!(detail_screen.contains("STORAGE DETAIL"));
+        assert!(detail_screen.contains("Esc back"));
+    }
+
+    #[test]
+    fn narrow_storage_uses_simple_rows_but_keeps_text_state_in_summary() {
+        let item = presentation(true, 3000);
+        let wide = artifact_line(&item, 104, None);
+        let medium = artifact_line(&item, 80, None);
+        let narrow = artifact_line(&item, 60, None);
+
+        assert!(wide.contains("LIVE"));
+        assert!(medium.contains("LIVE"));
+        assert!(!narrow.contains("LIVE"));
+        assert!(narrow.contains('…'));
     }
 
     fn presentation(live: bool, port: u16) -> crate::app::ArtifactPresentation {
