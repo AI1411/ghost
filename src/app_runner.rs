@@ -65,21 +65,32 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
         let mut wait = std::time::Duration::from_millis(25);
         while event::poll(wait)? {
             wait = std::time::Duration::ZERO;
-            if let Event::Key(key) = event::read()? {
-                if key.kind != KeyEventKind::Release {
+            match event::read()? {
+                Event::Key(key) => {
+                    if key.kind != KeyEventKind::Release {
+                        input_actions.extend(app.handle_input(
+                            map_input(
+                                key.code,
+                                key.modifiers,
+                                app.is_search_editing(),
+                                app.is_filter_modal(),
+                                app.is_overlay_open(),
+                            ),
+                            started.elapsed().as_millis() as u64,
+                            usize::from(terminal.size()?.height),
+                            usize::from(terminal.size()?.width),
+                        ));
+                    }
+                }
+                Event::Resize(_, _) => {
                     input_actions.extend(app.handle_input(
-                        map_input(
-                            key.code,
-                            key.modifiers,
-                            app.is_search_editing(),
-                            app.is_filter_modal(),
-                            app.is_overlay_open(),
-                        ),
+                        AppInput::Resize,
                         started.elapsed().as_millis() as u64,
                         usize::from(terminal.size()?.height),
                         usize::from(terminal.size()?.width),
                     ));
                 }
+                _ => {}
             }
         }
         execute_actions(

@@ -26,6 +26,7 @@ pub enum AppInput {
     CycleSort,
     ShowDiagnostics,
     ShowHelp,
+    Resize,
     SearchChar(char),
     SearchBackspace,
     MoveUp,
@@ -762,6 +763,10 @@ impl AppController {
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
                 Vec::new()
+            }
+            AppInput::Resize => {
+                self.align_selection_scroll();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Other => Vec::new(),
         }
@@ -2452,6 +2457,46 @@ mod tests {
         }
         let max_scroll = app.overlay_max_scroll(24, 80);
         assert_eq!(app.interaction.overlay_scroll, max_scroll);
+    }
+
+    #[test]
+    fn resize_redraws_without_changing_selection_or_filters() {
+        let mut app = AppController::new();
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.selection_key = Some("selected".to_string());
+        app.interaction.storage_kind_filters = vec![ArtifactKind::Dependencies];
+
+        let actions = app.handle_input(AppInput::Resize, 0, 18, 60);
+
+        assert!(matches!(actions.first(), Some(AppAction::Render(_))));
+        assert_eq!(app.interaction.selection_key, Some("selected".to_string()));
+        assert_eq!(
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::Dependencies]
+        );
+    }
+
+    #[test]
+    fn resize_keeps_a_selected_port_visible() {
+        let mut app = AppController::new();
+        app.startup();
+        let listeners = (0..20)
+            .map(|index| {
+                let mut item = listener(3000 + index, None);
+                item.key.pid = index as u32 + 1;
+                item.key.start_token = format!("start-{index}");
+                item
+            })
+            .collect();
+        app.handle_ports_result(1, PortsOutcome::Success { listeners }, T0);
+        app.interaction.tab = AppTab::Ports;
+        let keys = app.current_port_keys();
+        app.interaction.selection_key = keys.get(15).cloned();
+        app.interaction.scroll = 0;
+
+        app.handle_input(AppInput::Resize, 0, 10, 60);
+
+        assert_eq!(app.interaction.scroll, 15);
     }
 
     #[test]
