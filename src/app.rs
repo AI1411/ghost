@@ -764,7 +764,10 @@ impl AppController {
                 }
                 Vec::new()
             }
-            AppInput::Resize => vec![AppAction::Render(Box::new(self.snapshot()))],
+            AppInput::Resize => {
+                self.align_selection_scroll();
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
             AppInput::Other => Vec::new(),
         }
     }
@@ -2471,6 +2474,29 @@ mod tests {
             app.interaction.storage_kind_filters,
             vec![ArtifactKind::Dependencies]
         );
+    }
+
+    #[test]
+    fn resize_keeps_a_selected_port_visible() {
+        let mut app = AppController::new();
+        app.startup();
+        let listeners = (0..20)
+            .map(|index| {
+                let mut item = listener(3000 + index, None);
+                item.key.pid = index as u32 + 1;
+                item.key.start_token = format!("start-{index}");
+                item
+            })
+            .collect();
+        app.handle_ports_result(1, PortsOutcome::Success { listeners }, T0);
+        app.interaction.tab = AppTab::Ports;
+        let keys = app.current_port_keys();
+        app.interaction.selection_key = keys.get(15).cloned();
+        app.interaction.scroll = 0;
+
+        app.handle_input(AppInput::Resize, 0, 10, 60);
+
+        assert_eq!(app.interaction.scroll, 15);
     }
 
     #[test]
