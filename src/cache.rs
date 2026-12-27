@@ -103,6 +103,10 @@ fn probe_cache_path(
     roots: &[ScanRoot],
     mount_table: Option<&MountTable>,
 ) -> CacheStatus {
+    if let Some(mount) = mount_boundary(path, roots, mount_table) {
+        return CacheStatus::Rejected(CacheRejection::MountBoundary(mount));
+    }
+
     match inspect_link_free(path) {
         LinkInspection::Clear => {}
         LinkInspection::Symlink(link) => {
@@ -112,10 +116,6 @@ fn probe_cache_path(
         LinkInspection::Inaccessible { kind, .. } => {
             return CacheStatus::Rejected(CacheRejection::Inaccessible(kind));
         }
-    }
-
-    if let Some(mount) = mount_boundary(path, roots, mount_table) {
-        return CacheStatus::Rejected(CacheRejection::MountBoundary(mount));
     }
 
     match std::fs::symlink_metadata(path) {
@@ -279,6 +279,28 @@ mod tests {
         assert_eq!(
             probe(&probes, CacheKind::Npm).status,
             CacheStatus::Rejected(CacheRejection::MountBoundary(npm_cache))
+        );
+    }
+
+    #[test]
+    fn missing_path_inside_nested_mount_is_still_mount_boundary() {
+        let (_temp, home) = canonical_tempdir();
+        let npm = home.join(".npm");
+        std::fs::create_dir_all(&npm).expect("npm parent");
+        let table = MountTable::new(vec![MountEntry {
+            device: None,
+            root: PathBuf::from("/"),
+            mount_point: npm.clone(),
+            source: b"fixture".to_vec(),
+            fs_type: "fixturefs".to_string(),
+        }]);
+        let roots = [scan_root(&home)];
+
+        let probes = probe_standard_caches(&home, CachePlatform::MacOs, &roots, Some(&table));
+
+        assert_eq!(
+            probe(&probes, CacheKind::Npm).status,
+            CacheStatus::Rejected(CacheRejection::MountBoundary(npm))
         );
     }
 
