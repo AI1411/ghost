@@ -486,12 +486,10 @@ struct LinuxProcessState {
 #[cfg(target_os = "linux")]
 fn linux_process_state(pid: u32) -> Option<LinuxProcessState> {
     let directory = PathBuf::from("/proc").join(pid.to_string());
-    let stat = std::fs::read_to_string(directory.join("stat")).ok()?;
-    let close = stat.rfind(')')?;
-    let fields = stat
-        .get(close + 2..)?
-        .split_whitespace()
-        .collect::<Vec<_>>();
+    let stat = std::fs::read(directory.join("stat")).ok()?;
+    let close = stat.iter().rposition(|byte| *byte == b')')?;
+    let after_comm = std::str::from_utf8(stat.get(close + 2..)?).ok()?;
+    let fields = after_comm.split_whitespace().collect::<Vec<_>>();
     if fields.len() <= 19 {
         return None;
     }
