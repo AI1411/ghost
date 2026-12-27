@@ -1,0 +1,307 @@
+use std::{
+    io,
+    path::PathBuf,
+    sync::mpsc::{channel, Sender},
+    time::{Instant, SystemTime},
+};
+
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::{backend::CrosstermBackend, Terminal};
+
+use crate::{
+    app::{AppAction, AppController, AppInput},
+    cache::CachePlatform,
+    cli::ScanRequest,
+    disk_worker::{spawn_disk_worker, DiskWorkerHandle, DiskWorkerPlan},
+    domain::{IssueCause, IssueDetail, IssueSource, IssueSubject},
+    platform::system_mount_table,
+    ports_poll::PortsOutcome,
+    ports_scan::scan_ports_once,
+    scope::{resolve_scope, RejectedRoot, RootRejectionReason},
+    terminal::{CrosstermTerminalOps, TerminalGuard},
+    ui::render_app,
+};
+
+pub fn run_app(request: ScanRequest) -> io::Result<()> {
+    let cwd = std::env::current_dir()?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cwd.clone());
+    let scope = resolve_scope(&request, &cwd, &home);
+    let mount_table = system_mount_table().ok().map(|report| report.table);
+    let initial_issues = scope.rejected.iter().map(scope_issue).collect();
+    let plan = DiskWorkerPlan {
+        roots: scope.roots,
+        home,
+        trash_paths: default_trash_paths(),
+        cache_platform: CachePlatform::current(),
+        mount_table,
+        initial_issues,
+    };
+
+    let _guard = TerminalGuard::acquire(CrosstermTerminalOps::new())?;
+    let backend = CrosstermBackend::new(io::stdout());
+    let mut terminal = Terminal::new(backend)?;
+    let mut app = AppController::new();
+    let mut disk_worker = DiskScanSupervisor::new();
+    let (ports_tx, ports_rx) = channel();
+    let mut ports = PortScanSupervisor::new(plan.mount_table.clone());
+    let started = Instant::now();
+    let mut stop = false;
+
+    execute_actions(
+        app.startup(),
+        &mut terminal,
+        &mut disk_worker,
+        &plan,
+        &mut ports,
+        &ports_tx,
+        &mut stop,
+    )?;
+
+    while !stop {
+        let mut input_actions = Vec::new();
+        let mut wait = std::time::Duration::from_millis(25);
+        while event::poll(wait)? {
+            wait = std::time::Duration::ZERO;
+            if let Event::Key(key) = event::read()? {
+                if key.kind != KeyEventKind::Release {
+                    input_actions.extend(app.handle_input(
+                        map_input(key.code, key.modifiers),
+                        started.elapsed().as_millis() as u64,
+                    ));
+                }
+            }
+        }
+        execute_actions(
+            input_actions,
+            &mut terminal,
+            &mut disk_worker,
+            &plan,
+            &mut ports,
+            &ports_tx,
+            &mut stop,
+        )?;
+
+        let mut events = Vec::new();
+        if let Some(worker) = disk_worker.active_worker() {
+            while let Some(event) = worker.queue.try_pop() {
+                events.push(event);
+            }
+        }
+        for event in events {
+            execute_actions(
+                app.handle_disk_event(event),
+                &mut terminal,
+                &mut disk_worker,
+                &plan,
+                &mut ports,
+                &ports_tx,
+                &mut stop,
+            )?;
+        }
+        disk_worker.reap_finished(&plan);
+
+        while let Ok((request_id, outcome, observed_at)) = ports_rx.try_recv() {
+            ports.finished(request_id, &ports_tx);
+            execute_actions(
+                app.handle_ports_result(request_id, outcome, observed_at),
+                &mut terminal,
+                &mut disk_worker,
+                &plan,
+                &mut ports,
+                &ports_tx,
+                &mut stop,
+            )?;
+        }
+
+        execute_actions(
+            app.handle_tick(started.elapsed().as_millis() as u64),
+            &mut terminal,
+            &mut disk_worker,
+            &plan,
+            &mut ports,
+            &ports_tx,
+            &mut stop,
+        )?;
+    }
+
+    disk_worker.cancel_active();
+    Ok(())
+}
+
+fn scope_issue(rejected: &RejectedRoot) -> IssueDetail {
+    IssueDetail {
+        source: IssueSource::Scope,
+        operation: "resolve scan root".to_string(),
+        subject: IssueSubject::Path(rejected.resolved.clone()),
+        cause: match &rejected.reason {
+            RootRejectionReason::Missing => IssueCause::NotFound,
+            RootRejectionReason::Empty
+            | RootRejectionReason::NotDirectory
+            | RootRejectionReason::ContainsLink => IssueCause::InvalidData,
+            RootRejectionReason::Inaccessible(kind)
+                if *kind == std::io::ErrorKind::PermissionDenied =>
+            {
+                IssueCause::PermissionDenied
+            }
+            RootRejectionReason::Inaccessible(kind) => {
+                IssueCause::Other(format!("inaccessible path: {kind:?}"))
+            }
+        },
+        impact: "this scan root was not scanned".to_string(),
+    }
+}
+
+fn default_trash_paths() -> Vec<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        vec![home.join(".Trash"), home.join(".local/share/Trash")]
+    } else {
+        Vec::new()
+    }
+}
+
+fn execute_actions(
+    actions: Vec<AppAction>,
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    disk_worker: &mut DiskScanSupervisor,
+    plan: &DiskWorkerPlan,
+    ports: &mut PortScanSupervisor,
+    ports_tx: &Sender<(u64, PortsOutcome, SystemTime)>,
+    stop: &mut bool,
+) -> io::Result<()> {
+    for action in actions {
+        match action {
+            AppAction::Render(snapshot) => {
+                terminal.draw(|frame| render_app(frame, &snapshot))?;
+            }
+            AppAction::StartDiskScan { generation } => disk_worker.start(generation, plan),
+            AppAction::CancelDiskScan { generation } => disk_worker.cancel(generation),
+            AppAction::StartPortsScan { request_id } => ports.start(request_id, ports_tx),
+            AppAction::CancelPortsScan { request_id } => ports.cancel(request_id),
+            AppAction::Stop => *stop = true,
+        }
+    }
+    Ok(())
+}
+
+fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
+    match code {
+        KeyCode::Char('q') => AppInput::Quit,
+        KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
+        KeyCode::Char('r') => AppInput::Rescan,
+        KeyCode::Tab => AppInput::NextTab,
+        KeyCode::Backspace => AppInput::SearchBackspace,
+        KeyCode::Char(character) => AppInput::SearchChar(character),
+        _ => AppInput::Other,
+    }
+}
+
+struct DiskScanSupervisor {
+    active: Option<(u64, DiskWorkerHandle)>,
+    pending_start: Option<u64>,
+}
+
+impl DiskScanSupervisor {
+    fn new() -> Self {
+        Self {
+            active: None,
+            pending_start: None,
+        }
+    }
+
+    fn start(&mut self, generation: u64, plan: &DiskWorkerPlan) {
+        if self.active.is_some() {
+            self.cancel_active();
+            self.pending_start = Some(generation);
+        } else {
+            self.spawn(generation, plan);
+        }
+    }
+
+    fn cancel(&mut self, generation: u64) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(active, _)| *active == generation)
+        {
+            self.cancel_active();
+        }
+    }
+
+    fn cancel_active(&mut self) {
+        if let Some((_, worker)) = &self.active {
+            worker.cancel();
+        }
+    }
+
+    fn reap_finished(&mut self, plan: &DiskWorkerPlan) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(_, worker)| worker.is_finished())
+        {
+            self.active = None;
+            if let Some(generation) = self.pending_start.take() {
+                self.spawn(generation, plan);
+            }
+        }
+    }
+
+    fn active_worker(&self) -> Option<&DiskWorkerHandle> {
+        self.active.as_ref().map(|(_, worker)| worker)
+    }
+
+    fn spawn(&mut self, generation: u64, plan: &DiskWorkerPlan) {
+        self.active = Some((generation, spawn_disk_worker(generation, plan.clone(), 64)));
+    }
+}
+
+struct PortScanSupervisor {
+    running: Option<u64>,
+    pending: Option<u64>,
+    mount_table: Option<crate::platform::MountTable>,
+}
+
+impl PortScanSupervisor {
+    fn new(mount_table: Option<crate::platform::MountTable>) -> Self {
+        Self {
+            running: None,
+            pending: None,
+            mount_table,
+        }
+    }
+
+    fn start(&mut self, request_id: u64, tx: &Sender<(u64, PortsOutcome, SystemTime)>) {
+        if self.running.is_some() {
+            self.pending = Some(request_id);
+            return;
+        }
+        self.spawn(request_id, tx);
+    }
+
+    fn cancel(&mut self, request_id: u64) {
+        if self.pending == Some(request_id) {
+            self.pending = None;
+        }
+    }
+
+    fn finished(&mut self, request_id: u64, tx: &Sender<(u64, PortsOutcome, SystemTime)>) {
+        if self.running == Some(request_id) {
+            self.running = None;
+        }
+        if let Some(next) = self.pending.take() {
+            self.spawn(next, tx);
+        }
+    }
+
+    fn spawn(&mut self, request_id: u64, tx: &Sender<(u64, PortsOutcome, SystemTime)>) {
+        self.running = Some(request_id);
+        let tx = tx.clone();
+        let mount_table = self.mount_table.clone();
+        std::thread::spawn(move || {
+            let outcome = scan_ports_once(request_id, mount_table.as_ref());
+            let _ = tx.send((request_id, outcome, SystemTime::now()));
+        });
+    }
+}

@@ -54,6 +54,12 @@ impl PortsPollController {
         Some(self.request_id)
     }
 
+    pub fn scan_started(&mut self, now_ms: u64) {
+        self.in_progress = true;
+        self.request_id += 1;
+        self.next_due_ms = now_ms.saturating_add(self.interval_ms);
+    }
+
     pub fn complete_scan(&mut self) {
         self.in_progress = false;
     }

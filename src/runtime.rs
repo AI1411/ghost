@@ -61,6 +61,7 @@ pub enum DiskScanStatus {
 pub enum RuntimeEvent {
     Start,
     RescanRequested,
+    PortsRefreshRequested,
     DiskProgress {
         generation: u64,
         target_count: usize,
@@ -141,6 +142,21 @@ pub fn reduce(state: &mut RuntimeState, event: RuntimeEvent) -> Vec<RuntimeEffec
             effects.push(RuntimeEffect::StartDiskScan {
                 generation: state.disk_generation,
             });
+            effects.push(RuntimeEffect::StartPortsRefresh {
+                request_id: state.ports_request,
+            });
+            effects
+        }
+        RuntimeEvent::PortsRefreshRequested => {
+            let old_ports_request = state.ports_request;
+            state.ports_request += 1;
+            state.ports = Observation::InProgress;
+            let mut effects = Vec::new();
+            if old_ports_request != 0 {
+                effects.push(RuntimeEffect::CancelPortsRefresh {
+                    request_id: old_ports_request,
+                });
+            }
             effects.push(RuntimeEffect::StartPortsRefresh {
                 request_id: state.ports_request,
             });
