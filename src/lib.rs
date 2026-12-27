@@ -4,6 +4,7 @@ pub mod cli;
 pub mod detect;
 pub mod domain;
 pub mod linux_ports;
+pub mod listeners;
 pub mod lsof;
 pub mod macos_ports;
 pub mod measure;
