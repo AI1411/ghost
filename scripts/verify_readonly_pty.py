@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Audit ghost's read-only behavior and terminal restoration in an 80x24 pseudo-terminal."""
 
+import codecs
 import hashlib
 import json
 import os
@@ -15,6 +16,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from terminal_screen import TerminalScreen
 
 if os.name == "posix":
     import fcntl
@@ -139,6 +142,9 @@ def run_case(base: Path, project: Path, mode: str) -> dict:
     os.close(slave)
 
     output = bytearray()
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    screen = TerminalScreen()
+    seen = {"storage": False, "ports": False, "artifact": False}
     key = b"q" if mode == "normal" else b"\x03"
     sequence = [
         (0.35, b"2"),
@@ -169,7 +175,15 @@ def run_case(base: Path, project: Path, mode: str) -> dict:
         ready, _, _ = select.select([master], [], [], 0.05)
         if ready:
             try:
-                output.extend(os.read(master, 65536))
+                chunk = os.read(master, 65536)
+                output.extend(chunk)
+                screen.feed(decoder.decode(chunk))
+                current = screen.text()
+                seen["storage"] = seen["storage"] or "STORAGE" in current
+                seen["ports"] = seen["ports"] or "PORTS" in current
+                seen["artifact"] = seen["artifact"] or (
+                    "audit-project" in current and "node_modules" in current
+                )
             except OSError:
                 break
         if process.poll() is not None and next_index >= len(sequence) and now > 2:
@@ -190,8 +204,9 @@ def run_case(base: Path, project: Path, mode: str) -> dict:
         "terminal_restored": bool(before and after and before.group(1) == after.group(1)),
         "exit_status": int(status.group(1)) if status else None,
         "sentinel_in_output": SENTINEL in text,
-        "ports_screen": "PORTS" in text,
-        "storage_screen": "STORAGE" in text,
+        "ports_screen": seen["ports"],
+        "storage_screen": seen["storage"],
+        "artifact_visible": seen["artifact"],
         "network": network or {"ok": False, "error": "ghost child was not found"},
     }
 
@@ -200,7 +215,10 @@ def main() -> int:
     if not GHOST.exists():
         raise SystemExit("run cargo build before scripts/verify_readonly_pty.py")
 
-    base = Path(tempfile.mkdtemp(prefix="ghost-q04-"))
+    if platform.system() == "Darwin" and Path("/private/tmp").is_dir():
+        base = Path(tempfile.mkdtemp(prefix="ghost-q04-", dir="/private/tmp")).resolve()
+    else:
+        base = Path(tempfile.mkdtemp(prefix="ghost-q04-")).resolve()
     sleeper = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(20)", SENTINEL],
         env={**os.environ, "GHOST_Q04_ENV": SENTINEL},
@@ -226,6 +244,7 @@ def main() -> int:
                 case["terminal_restored"]
                 and case["exit_status"] == 0
                 and case["storage_screen"]
+                and case["artifact_visible"]
                 and case["ports_screen"]
                 and case["network"]["ok"]
                 for case in cases
