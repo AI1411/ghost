@@ -474,6 +474,16 @@ impl AppController {
                         let Some(selected) = selected else {
                             return Vec::new();
                         };
+                        self.interaction.ports_return = Some(PortsReturnState {
+                            tab: self.interaction.tab,
+                            search: self.interaction.search.clone(),
+                            selected_category: self.interaction.selected_category,
+                            storage_kind_filter: self.interaction.storage_kind_filter,
+                            selection_key: self.interaction.selection_key.clone(),
+                            scroll: self.interaction.scroll,
+                            detail_key: self.interaction.detail_key.clone(),
+                            detail_scroll: self.interaction.detail_scroll,
+                        });
                         match selected {
                             OverviewSearchRow::Artifact(key) => {
                                 self.interaction.tab = AppTab::Storage;
@@ -543,26 +553,24 @@ impl AppController {
                     self.interaction.detail_scroll = 0;
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
+                if let Some(return_state) = self.interaction.ports_return.take() {
+                    self.interaction.tab = return_state.tab;
+                    self.interaction.search = return_state.search;
+                    self.interaction.selected_category = return_state.selected_category;
+                    self.interaction.storage_kind_filter = return_state.storage_kind_filter;
+                    self.interaction.selection_key = return_state.selection_key;
+                    self.interaction.scroll = return_state.scroll;
+                    self.interaction.detail_key = return_state.detail_key;
+                    self.interaction.detail_scroll = return_state.detail_scroll;
+                    self.interaction.port_key_filter = None;
+                    self.missing_listener = None;
+                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                }
                 if !self.interaction.search.is_empty() {
                     self.interaction.search.clear();
                     self.interaction.selection_key = None;
                     self.interaction.scroll = 0;
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
-                }
-                if self.interaction.tab == AppTab::Ports {
-                    if let Some(return_state) = self.interaction.ports_return.take() {
-                        self.interaction.tab = return_state.tab;
-                        self.interaction.search = return_state.search;
-                        self.interaction.selected_category = return_state.selected_category;
-                        self.interaction.storage_kind_filter = return_state.storage_kind_filter;
-                        self.interaction.selection_key = return_state.selection_key;
-                        self.interaction.scroll = return_state.scroll;
-                        self.interaction.detail_key = return_state.detail_key;
-                        self.interaction.detail_scroll = return_state.detail_scroll;
-                        self.interaction.port_key_filter = None;
-                        self.missing_listener = None;
-                        return vec![AppAction::Render(Box::new(self.snapshot()))];
-                    }
                 }
                 Vec::new()
             }
@@ -1717,6 +1725,29 @@ mod tests {
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert_eq!(app.interaction.tab, AppTab::Ports);
         assert!(app.interaction.detail_key.is_some());
+    }
+
+    #[test]
+    fn escape_from_overview_search_detail_returns_to_the_result_position() {
+        let mut app = app_with_searchable_artifact_and_port();
+        app.interaction.search = "5173".to_string();
+        let rows = overview_search_rows(&app.snapshot());
+        let artifact_row = rows[0].key().to_string();
+        app.interaction.selection_key = Some(artifact_row.clone());
+        app.interaction.scroll = 1;
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        assert!(app.interaction.detail_key.is_some());
+
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+
+        assert_eq!(app.interaction.tab, AppTab::Overview);
+        assert_eq!(app.interaction.search, "5173");
+        assert_eq!(app.interaction.selection_key, Some(artifact_row));
+        assert_eq!(app.interaction.scroll, 1);
     }
 
     #[test]
