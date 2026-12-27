@@ -226,9 +226,36 @@ def run_trial(scan_root: Path, trial: int) -> dict:
             break
 
     if not missed:
-        for key in (b"/", b"o", b"d"):
-            os.write(master, key)
+        prepare_deadline = time.monotonic() + 2
+        prepared = False
+        while time.monotonic() < prepare_deadline and process.poll() is None:
             pump(0.01)
+            if contains(screen, "0001/node_modules") and contains(screen, "0002/node_modules"):
+                prepared = True
+                break
+        if not prepared:
+            missed.append("prepare narrowing search")
+        else:
+            for key in (b"/", b"000"):
+                os.write(master, key)
+                pump(0.01)
+            scan_states.append("disk: scanning" in screen.text())
+            sent_at = time.monotonic()
+            os.write(master, b"1")
+            deadline = sent_at + 0.5
+            reflected = False
+            while time.monotonic() < deadline and process.poll() is None:
+                pump(0.005)
+                if contains(screen, "0001/node_modules") and screen_without(screen, "0002/node_modules"):
+                    operations.append(
+                        {"operation": "narrow search input", "latency_ms": (time.monotonic() - sent_at) * 1000}
+                    )
+                    reflected = True
+                    break
+            if not reflected:
+                missed.append("narrow search input")
+
+    if not missed:
         scan_states.append("disk: scanning" in screen.text())
         sent_at = time.monotonic()
         os.write(master, b"\r")
@@ -236,7 +263,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         reflected = False
         while time.monotonic() < deadline and process.poll() is None:
             pump(0.005)
-            if contains(screen, "search: od"):
+            if contains(screen, "search: 0001"):
                 operations.append(
                     {"operation": "confirm narrowing search", "latency_ms": (time.monotonic() - sent_at) * 1000}
                 )
@@ -253,7 +280,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         reflected = False
         while time.monotonic() < deadline and process.poll() is None:
             pump(0.005)
-            if contains(screen, "ghost - Storage") and screen_without(screen, "search: od"):
+            if contains(screen, "ghost - Storage") and screen_without(screen, "search: 0001"):
                 operations.append(
                     {"operation": "clear search", "latency_ms": (time.monotonic() - sent_at) * 1000}
                 )
@@ -295,7 +322,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
     os.close(master)
 
     latencies = [item["latency_ms"] for item in operations]
-    expected_count = len(keys) + 3
+    expected_count = len(keys) + 4
     return {
         "trial": trial,
         "first_output_ms": first_output_ms,
@@ -306,6 +333,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         "operation_max_ms": max(latencies) if latencies else None,
         "operations": operations,
         "missed_operations": missed,
+        "missed_screen": screen.lines() if missed else [],
         "scan_in_progress_during_input": bool(scan_states) and all(scan_states),
         "ok": first_output_ms is not None
         and first_output_ms <= 1000
@@ -331,7 +359,7 @@ def main() -> int:
     if not GHOST.exists():
         raise SystemExit("run cargo build --release before scripts/benchmark_large_scan.py")
 
-    base = Path(tempfile.mkdtemp(prefix="ghost-q05-"))
+    base = Path(tempfile.mkdtemp(prefix="ghost-q05-")).resolve()
     try:
         scan_root = create_fixture(base, args.targets, args.files_per_target)
         regular_files = count_regular_files(scan_root)
