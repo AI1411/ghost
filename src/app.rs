@@ -347,6 +347,7 @@ impl AppController {
                     let Some(selected) = selected else {
                         return Vec::new();
                     };
+                    self.interaction.selection_key = Some(selected.clone());
                     self.interaction.detail_key = Some(selected);
                     self.interaction.detail_scroll = 0;
                 } else if self.interaction.tab == AppTab::Storage
@@ -1163,6 +1164,7 @@ mod tests {
         app.handle_input(AppInput::Enter, 0, 24, 80);
 
         assert_eq!(app.interaction.detail_key, Some(listener_key(&listener)));
+        assert_eq!(app.interaction.selection_key, Some(listener_key(&listener)));
     }
 
     #[test]
