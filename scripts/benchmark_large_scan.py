@@ -173,6 +173,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
     missed = []
     quit_sent_at = None
     quit_ms = None
+    scan_states = []
 
     def pump(duration):
         end = time.monotonic() + duration
@@ -207,6 +208,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         (b"\r", "close filter", lambda s: contains(s, "ghost - Storage") and screen_without(s, "FILTER")),
     ]
     for key, name, predicate in keys:
+        scan_states.append("disk: scanning" in screen.text())
         sent_at = time.monotonic()
         os.write(master, key)
         deadline = sent_at + 0.5
@@ -227,6 +229,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         for key in (b"/", b"o", b"d"):
             os.write(master, key)
             pump(0.01)
+        scan_states.append("disk: scanning" in screen.text())
         sent_at = time.monotonic()
         os.write(master, b"\r")
         deadline = sent_at + 0.5
@@ -243,6 +246,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
             missed.append("confirm narrowing search")
 
     if not missed:
+        scan_states.append("disk: scanning" in screen.text())
         sent_at = time.monotonic()
         os.write(master, b"\x1b")
         deadline = sent_at + 0.5
@@ -259,6 +263,7 @@ def run_trial(scan_root: Path, trial: int) -> dict:
             missed.append("clear search")
 
     if not missed:
+        scan_states.append("disk: scanning" in screen.text())
         sent_at = time.monotonic()
         os.write(master, b"3")
         deadline = sent_at + 0.5
@@ -301,12 +306,14 @@ def run_trial(scan_root: Path, trial: int) -> dict:
         "operation_max_ms": max(latencies) if latencies else None,
         "operations": operations,
         "missed_operations": missed,
-        "scan_in_progress_during_input": "disk: scanning" in screen.text(),
+        "scan_in_progress_during_input": bool(scan_states) and all(scan_states),
         "ok": first_output_ms is not None
         and first_output_ms <= 1000
         and quit_ms is not None
         and quit_ms <= 1000
         and not missed
+        and bool(scan_states)
+        and all(scan_states)
         and len(operations) == expected_count
         and percentile_95(latencies) is not None
         and percentile_95(latencies) <= 100,
