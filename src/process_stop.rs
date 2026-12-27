@@ -24,6 +24,7 @@ pub struct ProcessStopTarget {
     pub started_at: SystemTime,
     pub identity: ProcessIdentity,
     pub linux_socket_inode: Option<u64>,
+    pub linux_exec_image: Option<Vec<u8>>,
     pub selected_at: SystemTime,
 }
 
@@ -122,6 +123,7 @@ pub fn capture_stop_target(
         )
     })?;
     let linux_socket_inode = capture_linux_socket_inode(listener.key.pid, &listener.key)?;
+    let linux_exec_image = capture_linux_exec_image(listener.key.pid)?;
 
     Ok(ProcessStopTarget {
         endpoint: listener.key.clone(),
@@ -132,6 +134,7 @@ pub fn capture_stop_target(
         started_at,
         identity,
         linux_socket_inode,
+        linux_exec_image,
         selected_at,
     })
 }
@@ -315,6 +318,18 @@ fn capture_linux_socket_inode(
 }
 
 #[cfg(target_os = "linux")]
+fn capture_linux_exec_image(pid: u32) -> Result<Option<Vec<u8>>, ProcessStopCaptureError> {
+    linux_exec_image(pid)
+        .map(Some)
+        .ok_or(ProcessStopCaptureError::MissingIdentity("exec image"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn capture_linux_exec_image(_pid: u32) -> Result<Option<Vec<u8>>, ProcessStopCaptureError> {
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
 fn platform_process_stop_supported() -> bool {
     let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, std::process::id(), 0) };
     if pidfd < 0 {
@@ -425,6 +440,8 @@ fn platform_validate_and_signal(target: &ProcessStopTarget) -> PlatformSignalOut
             .ok_or_else(|| "process identity cannot be reread after pidfd_open".to_string())?;
         let after_inode = linux_endpoint_inode(target.endpoint.pid, &target.endpoint)
             .ok_or_else(|| "listener socket inode changed or disappeared".to_string())?;
+        let exec_image = linux_exec_image(target.endpoint.pid)
+            .ok_or_else(|| "exec image cannot be reread".to_string())?;
         let effective_uid = unsafe { libc::geteuid() };
         if state.start_ticks != start_ticks
             || state.effective_uid != target.owner_uid
@@ -432,6 +449,7 @@ fn platform_validate_and_signal(target: &ProcessStopTarget) -> PlatformSignalOut
             || state.cwd.as_ref() != Some(&target.working_directory)
             || before_inode != after_inode
             || target.linux_socket_inode != Some(after_inode)
+            || target.linux_exec_image.as_deref() != Some(exec_image.as_slice())
         {
             return Err("process identity changed during verification".to_string());
         }
@@ -586,6 +604,16 @@ fn linux_endpoint_inode(pid: u32, endpoint: &EndpointKey) -> Option<u64> {
         Some(matches[0])
     } else {
         None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_exec_image(pid: u32) -> Option<Vec<u8>> {
+    let image = std::fs::read(PathBuf::from("/proc").join(pid.to_string()).join("auxv")).ok()?;
+    if image.is_empty() {
+        None
+    } else {
+        Some(image)
     }
 }
 
@@ -852,6 +880,7 @@ mod tests {
             started_at: UNIX_EPOCH,
             identity: ProcessIdentity::Linux { start_ticks: 1 },
             linux_socket_inode: None,
+            linux_exec_image: None,
             selected_at: UNIX_EPOCH,
         };
         let replacement = listener(11, 8080, "b", std::path::Path::new("/tmp"));
@@ -968,6 +997,7 @@ while True:
             port,
         };
         let linux_socket_inode = capture_linux_socket_inode(pid, &endpoint).unwrap();
+        let linux_exec_image = capture_linux_exec_image(pid).unwrap();
         ProcessStopTarget {
             endpoint,
             owner_uid: unsafe { libc::geteuid() },
@@ -977,6 +1007,7 @@ while True:
             started_at: UNIX_EPOCH,
             identity,
             linux_socket_inode,
+            linux_exec_image,
             selected_at: UNIX_EPOCH,
         }
     }
@@ -1107,6 +1138,7 @@ while True:
         };
         let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
         let linux_socket_inode = capture_linux_socket_inode(pid, &endpoint).unwrap();
+        let linux_exec_image = capture_linux_exec_image(pid).unwrap();
         let target = ProcessStopTarget {
             endpoint,
             owner_uid: unsafe { libc::geteuid() },
@@ -1116,6 +1148,7 @@ while True:
             started_at: UNIX_EPOCH,
             identity: platform_identity_for_pid(pid).unwrap(),
             linux_socket_inode,
+            linux_exec_image,
             selected_at: UNIX_EPOCH,
         };
         let listener = scanned_listener(&target);
@@ -1130,5 +1163,63 @@ while True:
             ProcessStopExecutionStatus::NotExecuted(ProcessStopHoldReason::IdentityMismatch)
         );
         drop(replacement);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_exec_image_mismatch_is_not_stopped() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let cwd = temp.path().canonicalize().unwrap();
+        let (mut child, port) = spawn_dedicated_listener(&cwd, false, None);
+        let mut target = target_for_dedicated_child(&child, port, &cwd);
+        target.linux_exec_image = Some(vec![0]);
+        let listener = scanned_listener(&target);
+
+        let report = execute_with_states(&target, vec![listener], Vec::new());
+
+        assert_eq!(
+            report.status,
+            ProcessStopExecutionStatus::NotExecuted(ProcessStopHoldReason::IdentityMismatch)
+        );
+        assert!(child.try_wait().unwrap().is_none());
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_exec_image_changes_when_a_dedicated_child_execs() {
+        use std::io::Write;
+
+        let script = r#"
+import os
+import sys
+sys.stdin.buffer.read(1)
+os.execv("/bin/sh", ["/bin/sh", "-c", "while :; do sleep 1; done"])
+"#;
+        let mut child = std::process::Command::new("python3")
+            .arg("-c")
+            .arg(script)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let before = linux_exec_image(child.id()).unwrap();
+        child.stdin.as_mut().unwrap().write_all(b"x").unwrap();
+
+        for _ in 0..100 {
+            assert!(child.try_wait().unwrap().is_none());
+            let after = linux_exec_image(child.id()).unwrap();
+            if after != before {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("exec image did not change after exec");
     }
 }
