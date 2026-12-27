@@ -398,6 +398,7 @@ impl AppController {
                         ),
                         _ => {}
                     }
+                    self.align_selection_scroll();
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
                 if !self.interaction.search_editing {
@@ -998,6 +999,19 @@ impl AppController {
             })
             .map(|item| artifact_key(&item.artifact.path))
             .collect()
+    }
+
+    fn align_selection_scroll(&mut self) {
+        let keys = match self.interaction.tab {
+            AppTab::Storage => self.current_storage_keys(),
+            AppTab::Ports => self.current_port_keys(),
+            AppTab::Overview => Vec::new(),
+        };
+        if let Some(selected) = self.interaction.selection_key.as_ref() {
+            if let Some(index) = keys.iter().position(|key| key == selected) {
+                self.interaction.scroll = index;
+            }
+        }
     }
 
     fn current_list_len(&self) -> usize {
@@ -2216,6 +2230,30 @@ mod tests {
             app.current_storage_keys(),
             vec![artifact_key(&old_build.path)]
         );
+    }
+
+    #[test]
+    fn changing_filters_keeps_a_matching_selection_visible() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut first = artifact("/repo/app/target", None, ByteCount::Exact(200), 0);
+        first.kind = ArtifactKind::BuildOutput;
+        let dependency = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        add_artifacts_and_complete(&mut app, vec![first, dependency.clone()]);
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.storage_kind_filters =
+            vec![ArtifactKind::Dependencies, ArtifactKind::BuildOutput];
+        app.interaction.selection_key = Some(artifact_key(&dependency.path));
+        app.interaction.scroll = 1;
+
+        app.handle_input(AppInput::ToggleFilterMode, 0, 24, 80);
+        app.handle_input(AppInput::SearchChar('2'), 0, 24, 80);
+
+        assert_eq!(
+            app.interaction.storage_kind_filters,
+            vec![ArtifactKind::Dependencies]
+        );
+        assert_eq!(app.interaction.scroll, 0);
     }
 
     #[test]
