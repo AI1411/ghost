@@ -210,7 +210,7 @@ fn linux_private_directory_metadata(metadata: &std::fs::Metadata, user: u32) -> 
 
 #[cfg(target_os = "linux")]
 fn linux_prepare_private_directory(path: &Path, user: u32) -> Result<(), TrashMoveError> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::DirBuilderExt;
 
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if linux_private_directory_metadata(&metadata, user) => Ok(()),
@@ -219,24 +219,15 @@ fn linux_prepare_private_directory(path: &Path, user: u32) -> Result<(), TrashMo
             path.display()
         ))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::create_dir(path) {
-                Ok(()) => {}
+            match std::fs::DirBuilder::new().mode(0o700).create(path) {
+                Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    return linux_prepare_private_directory(path, user);
+                    linux_prepare_private_directory(path, user)
                 }
-                Err(error) => {
-                    return Err(TrashMoveError::Unsupported(format!(
-                        "trash directory cannot be created: {error}"
-                    )));
-                }
+                Err(error) => Err(TrashMoveError::Unsupported(format!(
+                    "trash directory cannot be created: {error}"
+                ))),
             }
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(
-                |error| {
-                    TrashMoveError::Unsupported(format!(
-                        "trash directory permissions cannot be set: {error}"
-                    ))
-                },
-            )
         }
         Err(error) => Err(TrashMoveError::Unsupported(format!(
             "trash component is unavailable: {error}"
