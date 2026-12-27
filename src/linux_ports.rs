@@ -236,9 +236,14 @@ fn listener_from(
     let started_at = if clock_ticks_per_second == 0 {
         Measurement::unknown()
     } else {
-        let nanos = process.start_ticks.saturating_mul(1_000_000_000) / clock_ticks_per_second;
+        let seconds = process.start_ticks / clock_ticks_per_second;
+        let nanos = ((process.start_ticks % clock_ticks_per_second) as u128 * 1_000_000_000
+            / u128::from(clock_ticks_per_second)) as u64;
         Measurement::complete(
-            UNIX_EPOCH + Duration::from_secs(boot_time_secs) + Duration::from_nanos(nanos),
+            UNIX_EPOCH
+                + Duration::from_secs(boot_time_secs)
+                + Duration::from_secs(seconds)
+                + Duration::from_nanos(nanos),
         )
     };
 
