@@ -289,7 +289,7 @@ pub fn scan_macos_listeners(
             )
         } else {
             (
-                format!("scan-{scan_sequence}-{}-{}", listener.pid, listener.fd),
+                format!("scan-{scan_sequence}-{}", listener.pid),
                 Measurement::unknown(),
                 listener.command.clone(),
                 None,
@@ -327,8 +327,16 @@ pub fn scan_macos_listeners(
         });
     }
 
+    let mut unique_listeners = Vec::new();
+    let mut seen_keys = HashSet::new();
+    for listener in listeners {
+        if seen_keys.insert(listener.key.clone()) {
+            unique_listeners.push(listener);
+        }
+    }
+
     MacPortsScan::Report(MacPortsReport {
-        listeners,
+        listeners: unique_listeners,
         issues,
         failures,
     })
@@ -536,6 +544,7 @@ mod tests {
     fn listener_lsof() -> Vec<u8> {
         let mut output = b"p100\0cserver\0u501\0\nf3\0tIPv4\0n127.0.0.1:8080\0\n".to_vec();
         output.extend_from_slice(b"f4\0tIPv6\0n[::1]:8081\0\n");
+        output.extend_from_slice(b"f5\0tIPv4\0n127.0.0.1:8080\0\n");
         output
     }
 
@@ -594,7 +603,7 @@ mod tests {
         assert!(report.listeners[0]
             .key
             .start_token
-            .starts_with("scan-9-100-"));
+            .starts_with("scan-9-100"));
         assert_eq!(report.listeners[0].started_at.value, None);
         assert_eq!(report.listeners[0].process_name.as_deref(), Some("server"));
     }
