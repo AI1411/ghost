@@ -81,7 +81,12 @@ pub fn parse_lsof_nul(input: &[u8]) -> LsofParseReport {
             }
             b'c' => {
                 if let Some(process) = processes.last_mut() {
-                    process.command = Some(String::from_utf8_lossy(value).into_owned());
+                    match unescape_lsof_bytes(value) {
+                        Ok(command) => {
+                            process.command = Some(String::from_utf8_lossy(&command).into_owned());
+                        }
+                        Err(reason) => issues.push(issue(record_index, reason)),
+                    }
                 } else {
                     issues.push(issue(
                         record_index,
@@ -137,7 +142,10 @@ pub fn parse_lsof_nul(input: &[u8]) -> LsofParseReport {
                     .last_mut()
                     .and_then(|process| process.files.last_mut())
                 {
-                    file.name = Some(value.to_vec());
+                    match unescape_lsof_bytes(value) {
+                        Ok(name) => file.name = Some(name),
+                        Err(reason) => issues.push(issue(record_index, reason)),
+                    }
                 } else {
                     issues.push(issue(record_index, "name field before file".to_string()));
                 }
@@ -199,6 +207,62 @@ pub fn parse_lsof_nul(input: &[u8]) -> LsofParseReport {
         working_directories,
         issues,
     }
+}
+
+fn unescape_lsof_bytes(input: &[u8]) -> Result<Vec<u8>, String> {
+    let mut output = Vec::with_capacity(input.len());
+    let mut index = 0;
+    while index < input.len() {
+        match input[index] {
+            b'\\' => {
+                index += 1;
+                let Some(escaped) = input.get(index) else {
+                    return Err("name ends after a backslash escape".to_string());
+                };
+                let byte = match escaped {
+                    b'b' => 0x08,
+                    b'f' => 0x0c,
+                    b'r' => b'\r',
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    b'\\' => b'\\',
+                    b'x' => {
+                        let hex = input
+                            .get(index + 1..index + 3)
+                            .ok_or_else(|| "short hexadecimal escape in name".to_string())?;
+                        let text = std::str::from_utf8(hex)
+                            .map_err(|_| "invalid hexadecimal escape in name".to_string())?;
+                        index += 2;
+                        u8::from_str_radix(text, 16)
+                            .map_err(|_| format!("invalid hexadecimal escape '\\x{text}'"))?
+                    }
+                    other => {
+                        return Err(format!(
+                            "unknown backslash escape '\\{}' in name",
+                            char::from(*other)
+                        ));
+                    }
+                };
+                output.push(byte);
+            }
+            b'^' => {
+                index += 1;
+                let Some(control) = input.get(index) else {
+                    output.push(b'^');
+                    break;
+                };
+                if (b'@'..=b'_').contains(control) {
+                    output.push(control ^ 0x40);
+                } else {
+                    output.push(b'^');
+                    output.push(*control);
+                }
+            }
+            byte => output.push(byte),
+        }
+        index += 1;
+    }
+    Ok(output)
 }
 
 fn parse_endpoint(
@@ -290,7 +354,9 @@ mod tests {
     #[test]
     fn cwd_with_spaces_and_newline_uses_nul_boundaries() {
         let mut input = process(100, "server", 501);
-        input.extend_from_slice(b"fcwd\0tDIR\0n/tmp/project with space\nnext line\0\n");
+        input.extend_from_slice(
+            b"fcwd\0tDIR\0n/tmp/project with space\\nnext\\x20line\\\\slash\0\n",
+        );
         input.extend_from_slice(b"f3\0tIPv6\0n[fe80::1%en0]:8080\0\n");
 
         let report = parse_lsof_nul(&input);
@@ -298,7 +364,7 @@ mod tests {
         assert!(report.issues.is_empty());
         assert_eq!(
             report.working_directories.get(&100),
-            Some(&PathBuf::from("/tmp/project with space\nnext line"))
+            Some(&PathBuf::from("/tmp/project with space\nnext line\\slash"))
         );
         assert_eq!(report.listeners.len(), 1);
         assert_eq!(
