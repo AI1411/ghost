@@ -327,7 +327,8 @@ impl AppController {
                 Vec::new()
             }
             AppInput::ToggleFilterMode => {
-                if self.interaction.tab != AppTab::Storage {
+                if self.interaction.tab != AppTab::Storage || self.interaction.detail_key.is_some()
+                {
                     return Vec::new();
                 }
                 self.interaction.filter_modal = !self.interaction.filter_modal;
@@ -2254,6 +2255,18 @@ mod tests {
             vec![ArtifactKind::Dependencies]
         );
         assert_eq!(app.interaction.scroll, 0);
+    }
+
+    #[test]
+    fn storage_detail_does_not_open_the_hidden_filter_modal() {
+        let mut app = AppController::new();
+        app.interaction.tab = AppTab::Storage;
+        app.interaction.detail_key = Some("detail".to_string());
+
+        let actions = app.handle_input(AppInput::ToggleFilterMode, 0, 24, 80);
+
+        assert!(actions.is_empty());
+        assert!(!app.interaction.filter_modal);
     }
 
     #[test]
