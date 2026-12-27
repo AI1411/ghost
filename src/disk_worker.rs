@@ -15,6 +15,7 @@ use crate::{
     detect::{detect_artifact, ArtifactCategory, ArtifactDetection, DetectionRule},
     domain::{Artifact, ArtifactKind, ByteCount, DetectionReason, IssueDetail},
     measure::{measure_tree_with_registry_and_control, HardlinkRegistry, MeasureConfig},
+    platform::MountTable,
     scope::ScanRoot,
     volume::{measure_volume, VolumeUsage},
     walk::{walk_root_with_control, WalkConfig},
@@ -182,6 +183,7 @@ pub struct DiskWorkerPlan {
     pub home: PathBuf,
     pub trash_paths: Vec<PathBuf>,
     pub cache_platform: CachePlatform,
+    pub mount_table: Option<MountTable>,
 }
 
 pub struct DiskWorkerHandle {
@@ -237,7 +239,7 @@ fn run_disk_worker(
     let walk_config = WalkConfig {
         home: Some(plan.home.clone()),
         trash_paths: plan.trash_paths.clone(),
-        mount_table: None,
+        mount_table: plan.mount_table.clone(),
     };
     let mut issues = Vec::new();
     let mut inputs = Vec::new();
@@ -283,7 +285,12 @@ fn run_disk_worker(
         }
     }
 
-    for probe in probe_standard_caches(&plan.home, plan.cache_platform, &plan.roots, None) {
+    for probe in probe_standard_caches(
+        &plan.home,
+        plan.cache_platform,
+        &plan.roots,
+        plan.mount_table.as_ref(),
+    ) {
         if probe.status == CacheStatus::Present {
             inputs.push(CandidateInput {
                 path: probe.path,
@@ -309,7 +316,9 @@ fn run_disk_worker(
         }
         let measured = measure_tree_with_registry_and_control(
             &candidate.path,
-            &MeasureConfig::default(),
+            &MeasureConfig {
+                mount_table: plan.mount_table.clone(),
+            },
             &mut hardlinks,
             |_| !is_canceled(&cancel),
         );
@@ -428,6 +437,7 @@ mod tests {
                 home: self.home.clone(),
                 trash_paths: vec![self.home.join(".Trash")],
                 cache_platform: CachePlatform::current(),
+                mount_table: None,
             }
         }
     }
@@ -504,5 +514,31 @@ mod tests {
         worker.join();
         assert!(saw_progress);
         assert!(success);
+    }
+    #[test]
+    fn nested_mount_content_is_not_counted() {
+        let fixture = Fixture::new();
+        let mount = fixture.home.join("nested-mount");
+        std::fs::create_dir_all(mount.join("mount-project/node_modules/package")).unwrap();
+        std::fs::write(mount.join("mount-project/package.json"), "{}").unwrap();
+        std::fs::write(
+            mount.join("mount-project/node_modules/package/index.js"),
+            "x",
+        )
+        .unwrap();
+        let mut plan = fixture.plan();
+        plan.mount_table = Some(MountTable::new(vec![crate::platform::MountEntry {
+            device: None,
+            root: mount.clone(),
+            mount_point: mount,
+            source: b"testfs".to_vec(),
+            fs_type: "testfs".to_string(),
+        }]));
+
+        let worker = spawn_disk_worker(1, plan, 16);
+        let artifacts = pop_artifact_count(&worker.queue);
+        worker.join();
+
+        assert_eq!(artifacts, 2);
     }
 }
