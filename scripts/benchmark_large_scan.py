@@ -363,6 +363,7 @@ def main() -> int:
             "operations_p95_within_100ms": summary["operation_p95_ms"] is not None
             and summary["operation_p95_ms"] <= 100,
             "all_trials_measured": len(trials) == len(measured),
+            "all_trials_passed": all(trial.get("ok") for trial in trials),
             "unmeasured_trials": len(trials) - len(measured),
         }
         result["ok"] = (
@@ -370,6 +371,7 @@ def main() -> int:
             and result["evaluation"]["quit_within_1s"]
             and result["evaluation"]["operations_p95_within_100ms"]
             and result["evaluation"]["all_trials_measured"]
+            and result["evaluation"]["all_trials_passed"]
         )
         text = json.dumps(result, indent=2, sort_keys=True)
         print(text)
