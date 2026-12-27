@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod detect;
 pub mod domain;
 pub mod platform;
 pub mod scope;
