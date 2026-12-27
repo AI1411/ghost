@@ -14,3 +14,12 @@
 - [画面設計](DESIGN.md) — 概要・容量内訳・待受一覧の画面と操作、将来の整理確認案
 - [詳細設計](docs/DETAILS.md) — データ構造、OS 別の計測、画面の状態管理、検証方法
 - [実装タスク一覧と進捗](https://github.com/AI1411/ghost/issues/55) — 先行タスク、着手順、受け入れ条件ごとの検証先
+
+## 開発
+
+Rust の toolchain は `rust-toolchain.toml` に固定しています。依存関係は `Cargo.lock` に記録され、空の作業コピーでは次でビルドとテストを再現できます。
+
+```sh
+cargo build --locked
+cargo test --locked
+```
