@@ -5,5 +5,6 @@ pub mod platform;
 pub mod scope;
 pub mod terminal;
 pub mod ui;
+pub mod walk;
 
 pub const NAME: &str = "ghost";
