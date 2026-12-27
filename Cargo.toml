@@ -13,6 +13,7 @@ libc = "0.2"
 ratatui = "0.29"
 unicode-segmentation = "1"
 unicode-width = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"
