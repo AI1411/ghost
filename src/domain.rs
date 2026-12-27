@@ -201,7 +201,7 @@ pub struct Artifact {
     pub project_boundary: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EndpointKey {
     pub pid: u32,
     pub start_token: String,
@@ -211,7 +211,7 @@ pub struct EndpointKey {
     pub port: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AddressFamily {
     Ipv4,
     Ipv6,
