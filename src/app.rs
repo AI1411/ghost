@@ -446,8 +446,9 @@ impl AppController {
             }
             AppInput::MoveUp | AppInput::MoveDown => {
                 if self.is_overlay_open() {
+                    let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
                     self.interaction.overlay_scroll = if input == AppInput::MoveDown {
-                        self.interaction.overlay_scroll + 1
+                        (self.interaction.overlay_scroll + 1).min(max_scroll)
                     } else {
                         self.interaction.overlay_scroll.saturating_sub(1)
                     };
@@ -545,8 +546,9 @@ impl AppController {
             AppInput::PageUp | AppInput::PageDown => {
                 if self.is_overlay_open() {
                     let page = detail_capacity(viewport_height);
+                    let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
                     self.interaction.overlay_scroll = if input == AppInput::PageDown {
-                        self.interaction.overlay_scroll + page
+                        (self.interaction.overlay_scroll + page).min(max_scroll)
                     } else {
                         self.interaction.overlay_scroll.saturating_sub(page)
                     };
@@ -893,6 +895,18 @@ impl AppController {
             }];
         }
         Vec::new()
+    }
+
+    fn overlay_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {
+        let snapshot = self.snapshot();
+        let line_count = if self.interaction.diagnostics_open {
+            crate::ui::diagnostic_text_lines(&snapshot, viewport_width).len()
+        } else if self.interaction.help_open {
+            crate::ui::help_text_lines().len()
+        } else {
+            0
+        };
+        line_count.saturating_sub(detail_capacity(viewport_height))
     }
 
     fn detail_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {
@@ -2427,6 +2441,17 @@ mod tests {
                 vec![1000, 5000, 9000]
             );
         }
+    }
+
+    #[test]
+    fn overlay_scrolling_stops_at_the_end() {
+        let mut app = AppController::new();
+        app.handle_input(AppInput::ShowHelp, 0, 24, 80);
+        for _ in 0..100 {
+            app.handle_input(AppInput::MoveDown, 0, 24, 80);
+        }
+        let max_scroll = app.overlay_max_scroll(24, 80);
+        assert_eq!(app.interaction.overlay_scroll, max_scroll);
     }
 
     #[test]

@@ -82,9 +82,11 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         lines = help_text_lines();
     }
     if snapshot.interaction.diagnostics_open || snapshot.interaction.help_open {
+        let visible = detail_capacity(height);
+        let max_scroll = lines.len().saturating_sub(visible);
         lines = lines
             .into_iter()
-            .skip(snapshot.interaction.overlay_scroll)
+            .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
             .collect();
     }
     frame.render_widget(
@@ -147,7 +149,7 @@ fn push_issue_lines(lines: &mut Vec<String>, issues: &[IssueDetail]) {
     }
 }
 
-fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
+pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
     let mut lines = vec![
         "DIAGNOSTICS".to_string(),
         String::new(),
@@ -305,7 +307,7 @@ fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String>
         .collect()
 }
 
-fn help_text_lines() -> Vec<String> {
+pub fn help_text_lines() -> Vec<String> {
     vec![
         "HELP".to_string(),
         String::new(),
