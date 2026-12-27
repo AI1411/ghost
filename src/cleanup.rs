@@ -26,6 +26,9 @@ pub struct CleanupSelection {
 }
 
 pub fn cleanup_candidate(artifact: &Artifact) -> bool {
+    if artifact.project_boundary.as_deref() == Some(artifact.path.as_path()) {
+        return false;
+    }
     let name = artifact.path.file_name().and_then(|name| name.to_str());
     match artifact.detection_reason {
         DetectionReason::NodeModulesWithPackageJson => name == Some("node_modules"),
@@ -88,6 +91,16 @@ mod tests {
             artifact.kind = ArtifactKind::Dependencies;
             assert!(!cleanup_candidate(&artifact));
         }
+    }
+
+    #[test]
+    fn an_artifact_that_is_its_own_project_boundary_is_not_a_candidate() {
+        let mut artifact = test_artifact("/repo/workspace/target");
+        artifact.kind = ArtifactKind::BuildOutput;
+        artifact.detection_reason = DetectionReason::CargoTargetWithManifest;
+        artifact.project_boundary = Some(artifact.path.clone());
+
+        assert!(!cleanup_candidate(&artifact));
     }
 
     fn test_artifact(path: &str) -> Artifact {
