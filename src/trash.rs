@@ -145,10 +145,7 @@ fn linux_home_trash_matches_device(path: &Path) -> bool {
         return false;
     };
     let user = unsafe { libc::geteuid() };
-    if !home
-        .ancestors()
-        .all(|ancestor| ancestor_is_safe(ancestor, user))
-    {
+    if !linux_existing_ancestors_are_safe(&home, user) {
         return false;
     }
     let trash = home.join("Trash");
