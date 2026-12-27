@@ -21,6 +21,7 @@ use crate::{
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     clear(frame);
     let width = usize::from(frame.area().width).max(1);
+    let height = usize::from(frame.area().height).max(1);
     let disk = match &snapshot.disk {
         DiskScanStatus::NotStarted => "disk: not started".to_string(),
         DiskScanStatus::InProgress => format!(
@@ -61,8 +62,8 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     ];
     match snapshot.interaction.tab {
         AppTab::Overview => lines.extend(overview_text_lines(snapshot, width)),
-        AppTab::Storage => lines.extend(storage_text_lines(snapshot, width)),
-        AppTab::Ports => lines.extend(ports_text_lines(snapshot, width)),
+        AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
+        AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
     }
     frame.render_widget(
         Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
@@ -165,26 +166,39 @@ fn share_display(category_total: ByteCount, dev_files: ByteCount) -> String {
     )
 }
 
-fn storage_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
+fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
     let filter = snapshot
         .interaction
         .storage_kind_filter
         .map(category_name)
         .unwrap_or("all");
+    let filtered = snapshot
+        .artifacts
+        .iter()
+        .filter(|item| {
+            snapshot
+                .interaction
+                .storage_kind_filter
+                .is_none_or(|kind| item.artifact.kind == kind)
+        })
+        .collect::<Vec<_>>();
+    let capacity = height.saturating_sub(7).max(1);
+    let scroll = snapshot
+        .interaction
+        .scroll
+        .min(filtered.len().saturating_sub(1));
     let mut lines = vec![format!("STORAGE - {filter}")];
     lines.extend(
-        snapshot
-            .artifacts
+        filtered
             .iter()
-            .filter(|item| {
-                snapshot
-                    .interaction
-                    .storage_kind_filter
-                    .is_none_or(|kind| item.artifact.kind == kind)
-            })
-            .take(20)
+            .skip(scroll)
+            .take(capacity)
             .map(|item| artifact_line(item, width)),
     );
+    let remaining = filtered.len().saturating_sub(scroll + capacity);
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more (PageDown)"));
+    }
     lines
 }
 
@@ -213,23 +227,38 @@ fn artifact_line(item: &crate::app::ArtifactPresentation, width: usize) -> Strin
     format!("{} {:>10} {}", path, size, labels.join(" "))
 }
 
-fn ports_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
+fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
     let mut lines = vec!["PORTS".to_string()];
     if let Some(listeners) = snapshot.ports.value() {
-        lines.extend(listeners.iter().take(20).map(|listener| {
-            let name = listener
-                .process_name
-                .as_deref()
-                .map(sanitize_text)
-                .unwrap_or_else(|| "?".to_string());
-            truncate_cells(
-                &format!(
-                    "{:>5} pid {:>5} {} {}",
-                    listener.key.port, listener.key.pid, name, listener.key.address
-                ),
-                width,
-            )
-        }));
+        let capacity = height.saturating_sub(7).max(1);
+        let scroll = snapshot
+            .interaction
+            .scroll
+            .min(listeners.len().saturating_sub(1));
+        lines.extend(
+            listeners
+                .iter()
+                .skip(scroll)
+                .take(capacity)
+                .map(|listener| {
+                    let name = listener
+                        .process_name
+                        .as_deref()
+                        .map(sanitize_text)
+                        .unwrap_or_else(|| "?".to_string());
+                    truncate_cells(
+                        &format!(
+                            "{:>5} pid {:>5} {} {}",
+                            listener.key.port, listener.key.pid, name, listener.key.address
+                        ),
+                        width,
+                    )
+                }),
+        );
+        let remaining = listeners.len().saturating_sub(scroll + capacity);
+        if remaining > 0 {
+            lines.push(format!("... {remaining} more (PageDown)"));
+        }
     } else {
         lines.push("listeners unavailable".to_string());
     }

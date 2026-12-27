@@ -194,6 +194,8 @@ fn map_input(code: KeyCode, modifiers: KeyModifiers) -> AppInput {
         KeyCode::Backspace => AppInput::SearchBackspace,
         KeyCode::Up => AppInput::MoveUp,
         KeyCode::Down => AppInput::MoveDown,
+        KeyCode::PageUp => AppInput::PageUp,
+        KeyCode::PageDown => AppInput::PageDown,
         KeyCode::Enter => AppInput::Enter,
         KeyCode::Char(character) => AppInput::SearchChar(character),
         _ => AppInput::Other,

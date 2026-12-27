@@ -20,6 +20,8 @@ pub enum AppInput {
     SearchBackspace,
     MoveUp,
     MoveDown,
+    PageUp,
+    PageDown,
     Enter,
     Other,
 }
@@ -53,6 +55,7 @@ pub struct InteractionState {
     pub search: String,
     pub selected_category: Option<ArtifactKind>,
     pub storage_kind_filter: Option<ArtifactKind>,
+    pub scroll: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +151,7 @@ impl AppController {
                 self.interaction.tab = self.interaction.tab.next();
                 self.interaction.selected_category = None;
                 self.interaction.storage_kind_filter = None;
+                self.interaction.scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::SearchChar(character) => {
@@ -159,21 +163,39 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::MoveUp | AppInput::MoveDown => {
-                if self.interaction.tab != AppTab::Overview {
+                if self.interaction.tab == AppTab::Overview {
+                    let overview = self.snapshot().overview;
+                    let current = overview
+                        .categories
+                        .iter()
+                        .position(|category| category.kind == overview.selected_category)
+                        .unwrap_or(0);
+                    let next = if input == AppInput::MoveDown {
+                        (current + 1).min(overview.categories.len() - 1)
+                    } else {
+                        current.saturating_sub(1)
+                    };
+                    self.interaction.selected_category = Some(overview.categories[next].kind);
+                } else {
+                    let max_scroll = self.current_list_len().saturating_sub(1);
+                    self.interaction.scroll = if input == AppInput::MoveDown {
+                        (self.interaction.scroll + 1).min(max_scroll)
+                    } else {
+                        self.interaction.scroll.saturating_sub(1)
+                    };
+                }
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::PageUp | AppInput::PageDown => {
+                if self.interaction.tab == AppTab::Overview {
                     return Vec::new();
                 }
-                let overview = self.snapshot().overview;
-                let current = overview
-                    .categories
-                    .iter()
-                    .position(|category| category.kind == overview.selected_category)
-                    .unwrap_or(0);
-                let next = if input == AppInput::MoveDown {
-                    (current + 1).min(overview.categories.len() - 1)
+                let max_scroll = self.current_list_len().saturating_sub(1);
+                self.interaction.scroll = if input == AppInput::PageDown {
+                    (self.interaction.scroll + 10).min(max_scroll)
                 } else {
-                    current.saturating_sub(1)
+                    self.interaction.scroll.saturating_sub(10)
                 };
-                self.interaction.selected_category = Some(overview.categories[next].kind);
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Enter => {
@@ -183,6 +205,7 @@ impl AppController {
                 let selected = self.snapshot().overview.selected_category;
                 self.interaction.tab = AppTab::Storage;
                 self.interaction.storage_kind_filter = Some(selected);
+                self.interaction.scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Other => Vec::new(),
@@ -279,6 +302,29 @@ impl AppController {
             }];
         }
         Vec::new()
+    }
+
+    fn current_list_len(&self) -> usize {
+        match self.interaction.tab {
+            AppTab::Overview => 3,
+            AppTab::Storage => {
+                let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+                artifacts
+                    .iter()
+                    .filter(|artifact| {
+                        self.interaction
+                            .storage_kind_filter
+                            .is_none_or(|kind| artifact.kind == kind)
+                    })
+                    .count()
+            }
+            AppTab::Ports => self
+                .runtime
+                .ports
+                .value()
+                .map(|listeners| listeners.len())
+                .unwrap_or(0),
+        }
     }
 
     pub fn snapshot(&self) -> RenderSnapshot {
@@ -566,6 +612,38 @@ mod tests {
             app.interaction.storage_kind_filter,
             Some(ArtifactKind::BuildOutput)
         );
+    }
+
+    #[test]
+    fn storage_and_ports_lists_can_scroll_to_later_rows() {
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_input(AppInput::Enter, 0);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+
+        app.handle_input(AppInput::PageDown, 0);
+        assert_eq!(app.interaction.scroll, 0);
+
+        for index in 0..25 {
+            let artifact = artifact(
+                &format!("/repo/app/target-{index}"),
+                None,
+                ByteCount::Exact(1),
+                0,
+            );
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+        app.handle_input(AppInput::PageDown, 0);
+        assert_eq!(app.interaction.scroll, 10);
+        app.handle_input(AppInput::PageDown, 0);
+        assert_eq!(app.interaction.scroll, 20);
+        app.handle_input(AppInput::PageDown, 0);
+        assert_eq!(app.interaction.scroll, 24);
+        app.handle_input(AppInput::MoveUp, 0);
+        assert_eq!(app.interaction.scroll, 23);
     }
 
     #[test]
