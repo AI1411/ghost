@@ -523,8 +523,6 @@ impl AppController {
                     storage_list_capacity(viewport_height)
                 } else {
                     ports_list_capacity(viewport_height)
-                        .saturating_sub(1)
-                        .max(1)
                 };
                 if matches!(self.interaction.tab, AppTab::Storage | AppTab::Ports) {
                     let keys = if self.interaction.tab == AppTab::Storage {
@@ -552,7 +550,7 @@ impl AppController {
                     } else {
                         ports_list_capacity(viewport_height)
                     };
-                    if next < self.interaction.scroll {
+                    if self.interaction.tab == AppTab::Ports || next < self.interaction.scroll {
                         self.interaction.scroll = next;
                     } else if next >= self.interaction.scroll + visible_rows {
                         self.interaction.scroll = next + 1 - visible_rows;
@@ -2313,6 +2311,15 @@ mod tests {
         app.interaction.tab = AppTab::Ports;
         app.interaction.selection_key = app.current_port_keys().first().cloned();
 
+        app.handle_input(AppInput::PageDown, 0, 24, 80);
+        assert_eq!(
+            app.interaction.selection_key,
+            app.current_port_keys().get(16).cloned()
+        );
+        assert_eq!(app.interaction.scroll, 16);
+        app.interaction.selection_key = app.current_port_keys().first().cloned();
+        app.interaction.scroll = 0;
+
         for _ in 0..16 {
             app.handle_input(AppInput::MoveDown, 0, 24, 80);
         }
@@ -2322,9 +2329,9 @@ mod tests {
         app.handle_input(AppInput::PageDown, 0, 24, 80);
         assert_eq!(
             app.interaction.selection_key,
-            app.current_port_keys().get(31).cloned()
+            app.current_port_keys().get(32).cloned()
         );
-        assert_eq!(app.interaction.scroll, 16);
+        assert_eq!(app.interaction.scroll, 32);
     }
 
     #[test]
