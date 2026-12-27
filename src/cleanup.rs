@@ -3,7 +3,14 @@ use std::{
     time::SystemTime,
 };
 
-use crate::domain::{Artifact, ArtifactKind, ByteCount, DetectionReason, Measurement};
+use crate::{
+    detect::{detect_artifact, ArtifactCategory, ArtifactDetection, DetectionRule},
+    domain::{
+        Artifact, ArtifactKind, ByteCount, DetectionReason, Listener, Measurement, Observation,
+    },
+    platform::{inspect_link_free, LinkInspection, MountTable},
+    project::{find_project_boundary, BoundaryOutcome},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileIdentity {
@@ -23,6 +30,225 @@ pub struct CleanupSelection {
     pub size_at_selection: ByteCount,
     pub latest_modified_at_selection: Measurement<SystemTime>,
     pub selected_at: SystemTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupDecision {
+    Candidate,
+    Hold(CleanupHoldReason),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupHoldReason {
+    Missing(PathBuf),
+    Symlink(PathBuf),
+    Inaccessible {
+        path: PathBuf,
+        kind: std::io::ErrorKind,
+    },
+    PermissionDenied(PathBuf),
+    IdentityUnknown,
+    Replaced,
+    ClassificationChanged,
+    ClassificationUnknown,
+    BoundaryChanged,
+    BoundaryUnknown,
+    PortsUnavailable,
+    Live,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupItemVerification {
+    pub selection: CleanupSelection,
+    pub decision: CleanupDecision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanupVerificationReport {
+    pub verified_at: SystemTime,
+    pub items: Vec<CleanupItemVerification>,
+    selection_inputs: Vec<CleanupSelection>,
+    ports_input: Observation<Vec<Listener>>,
+}
+
+impl CleanupVerificationReport {
+    pub fn is_stale_for(
+        &self,
+        selections: &[CleanupSelection],
+        ports: &Observation<Vec<Listener>>,
+        mount_table: Option<&MountTable>,
+    ) -> bool {
+        if self.selection_inputs != selections || self.ports_input != *ports {
+            return true;
+        }
+        verify_cleanup_selections(selections, ports, mount_table, self.verified_at).items
+            != self.items
+    }
+
+    pub fn movable_count(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.decision == CleanupDecision::Candidate)
+            .count()
+    }
+}
+
+pub fn verify_cleanup_selections(
+    selections: &[CleanupSelection],
+    ports: &Observation<Vec<Listener>>,
+    mount_table: Option<&MountTable>,
+    verified_at: SystemTime,
+) -> CleanupVerificationReport {
+    CleanupVerificationReport {
+        verified_at,
+        items: selections
+            .iter()
+            .map(|selection| verify_cleanup_selection(selection, ports, mount_table))
+            .collect(),
+        selection_inputs: selections.to_vec(),
+        ports_input: ports.clone(),
+    }
+}
+
+fn verify_cleanup_selection(
+    selection: &CleanupSelection,
+    ports: &Observation<Vec<Listener>>,
+    mount_table: Option<&MountTable>,
+) -> CleanupItemVerification {
+    let decision = verify_cleanup_decision(selection, ports, mount_table);
+    CleanupItemVerification {
+        selection: selection.clone(),
+        decision,
+    }
+}
+
+fn verify_cleanup_decision(
+    selection: &CleanupSelection,
+    ports: &Observation<Vec<Listener>>,
+    mount_table: Option<&MountTable>,
+) -> CleanupDecision {
+    match inspect_link_free(&selection.path) {
+        LinkInspection::Clear => {}
+        LinkInspection::Symlink(path) => return hold(CleanupHoldReason::Symlink(path)),
+        LinkInspection::Missing(path) => return hold(CleanupHoldReason::Missing(path)),
+        LinkInspection::Inaccessible { path, kind } => {
+            return hold(if kind == std::io::ErrorKind::PermissionDenied {
+                CleanupHoldReason::PermissionDenied(path)
+            } else {
+                CleanupHoldReason::Inaccessible { path, kind }
+            });
+        }
+    }
+
+    let Some(parent) = selection
+        .parent
+        .clone()
+        .or_else(|| selection.path.parent().map(Path::to_path_buf))
+    else {
+        return hold(CleanupHoldReason::IdentityUnknown);
+    };
+    let Some(artifact_identity) = file_identity(&selection.path) else {
+        return hold(CleanupHoldReason::IdentityUnknown);
+    };
+    let Some(parent_identity) = file_identity(&parent) else {
+        return hold(CleanupHoldReason::IdentityUnknown);
+    };
+    if selection.artifact_identity.is_none()
+        || selection.parent_identity.is_none()
+        || selection.artifact_identity != Some(artifact_identity)
+        || selection.parent_identity != Some(parent_identity)
+    {
+        return hold(
+            if selection.artifact_identity.is_none() || selection.parent_identity.is_none() {
+                CleanupHoldReason::IdentityUnknown
+            } else {
+                CleanupHoldReason::Replaced
+            },
+        );
+    }
+    if !std::fs::symlink_metadata(&selection.path)
+        .map(|metadata| metadata.is_dir())
+        .unwrap_or(false)
+    {
+        return hold(CleanupHoldReason::Replaced);
+    }
+
+    let (kind, detection_reason) = match detect_artifact(&selection.path) {
+        ArtifactDetection::Candidate(candidate) => (
+            artifact_kind_from_detection(candidate.category),
+            detection_reason_from_rule(candidate.evidence.rule),
+        ),
+        ArtifactDetection::NotArtifact => {
+            return hold(CleanupHoldReason::ClassificationChanged);
+        }
+        ArtifactDetection::Inconclusive(_) => {
+            return hold(CleanupHoldReason::ClassificationUnknown);
+        }
+    };
+    if kind != selection.kind || detection_reason != selection.detection_reason {
+        return hold(CleanupHoldReason::ClassificationChanged);
+    }
+
+    let current_boundary = match find_project_boundary(&parent, mount_table) {
+        BoundaryOutcome::Found(boundary) => Some(boundary),
+        BoundaryOutcome::NotFound(_) => None,
+        BoundaryOutcome::Inconclusive(_) => return hold(CleanupHoldReason::BoundaryUnknown),
+    };
+    if current_boundary != selection.project_boundary {
+        return hold(CleanupHoldReason::BoundaryChanged);
+    }
+
+    if !parent_writable(&parent) {
+        return hold(CleanupHoldReason::PermissionDenied(parent));
+    }
+
+    let listeners = match ports {
+        Observation::Success { value, .. } => value,
+        Observation::NotStarted
+        | Observation::InProgress
+        | Observation::Partial { .. }
+        | Observation::Failure { .. }
+        | Observation::Stale { .. } => return hold(CleanupHoldReason::PortsUnavailable),
+    };
+    if let Some(boundary) = current_boundary {
+        if listeners
+            .iter()
+            .any(|listener| listener.project_boundary.as_ref() == Some(&boundary))
+        {
+            return hold(CleanupHoldReason::Live);
+        }
+    }
+
+    CleanupDecision::Candidate
+}
+
+fn hold(reason: CleanupHoldReason) -> CleanupDecision {
+    CleanupDecision::Hold(reason)
+}
+
+fn artifact_kind_from_detection(category: ArtifactCategory) -> ArtifactKind {
+    match category {
+        ArtifactCategory::Dependencies => ArtifactKind::Dependencies,
+        ArtifactCategory::BuildOutput => ArtifactKind::BuildOutput,
+    }
+}
+
+fn detection_reason_from_rule(rule: DetectionRule) -> DetectionReason {
+    match rule {
+        DetectionRule::NodeModulesWithPackageJson => DetectionReason::NodeModulesWithPackageJson,
+        DetectionRule::PythonVirtualEnvironmentWithPyvenvCfg => DetectionReason::VenvWithPyvenvCfg,
+        DetectionRule::NextBuildOutputWithPackageJson => DetectionReason::NextWithPackageJson,
+        DetectionRule::RustTargetWithCargoToml => DetectionReason::CargoTargetWithManifest,
+    }
+}
+
+fn parent_writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
 }
 
 pub fn cleanup_candidate(artifact: &Artifact) -> bool {
@@ -68,7 +294,7 @@ fn file_identity(path: &Path) -> Option<FileIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Completeness;
+    use crate::domain::{AddressFamily, Completeness, EndpointKey};
 
     #[test]
     fn dependencies_and_build_outputs_are_candidates_but_shared_caches_are_not() {
@@ -155,5 +381,234 @@ mod tests {
         assert!(selection.artifact_identity.is_some());
         assert!(selection.parent_identity.is_some());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    struct VerificationFixture {
+        _temp: tempfile::TempDir,
+        project: PathBuf,
+        artifact: PathBuf,
+    }
+
+    impl VerificationFixture {
+        fn new() -> Self {
+            let temp = tempfile::TempDir::new().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let project = root.join("project");
+            let artifact = project.join("node_modules");
+            std::fs::create_dir_all(&artifact).unwrap();
+            std::fs::write(project.join("package.json"), "{}").unwrap();
+            std::fs::write(artifact.join("index.js"), "x").unwrap();
+            Self {
+                _temp: temp,
+                project,
+                artifact,
+            }
+        }
+
+        fn artifact_model(&self) -> Artifact {
+            Artifact {
+                path: self.artifact.clone(),
+                kind: ArtifactKind::Dependencies,
+                detection_reason: DetectionReason::NodeModulesWithPackageJson,
+                size: ByteCount::Exact(1),
+                latest_modified: Measurement::unknown(),
+                shared_files: false,
+                project_boundary: Some(self.project.clone()),
+            }
+        }
+
+        fn selection(&self) -> CleanupSelection {
+            capture_selection(&self.artifact_model(), SystemTime::UNIX_EPOCH)
+        }
+    }
+
+    fn successful_ports(
+        listeners: Vec<Listener>,
+        observed_at: SystemTime,
+    ) -> Observation<Vec<Listener>> {
+        Observation::Success {
+            value: listeners,
+            observed_at,
+        }
+    }
+
+    fn listener_in(project: &Path) -> Listener {
+        Listener {
+            key: EndpointKey {
+                pid: 123,
+                start_token: "start".to_string(),
+                address_family: AddressFamily::Ipv4,
+                address: std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST),
+                scope_id: None,
+                port: 3000,
+            },
+            owner_uid: None,
+            process_name: Some("node".to_string()),
+            working_directory: Measurement::unknown(),
+            project_boundary: Some(project.to_path_buf()),
+            started_at: Measurement::unknown(),
+            has_controlling_terminal: None,
+        }
+    }
+
+    fn verify(
+        selection: &CleanupSelection,
+        ports: &Observation<Vec<Listener>>,
+    ) -> CleanupVerificationReport {
+        verify_cleanup_selections(
+            std::slice::from_ref(selection),
+            ports,
+            None,
+            SystemTime::UNIX_EPOCH,
+        )
+    }
+
+    fn only_decision(report: &CleanupVerificationReport) -> &CleanupDecision {
+        &report.items[0].decision
+    }
+
+    #[test]
+    fn verification_accepts_an_unchanged_inactive_target() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+
+        let report = verify(&selection, &ports);
+
+        assert_eq!(only_decision(&report), &CleanupDecision::Candidate);
+        assert_eq!(report.movable_count(), 1);
+        assert!(!report.is_stale_for(&[selection], &ports, None));
+    }
+
+    #[test]
+    fn verification_holds_when_the_target_is_replaced_by_a_link() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let elsewhere = fixture.project.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::remove_dir_all(&fixture.artifact).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &fixture.artifact).unwrap();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+
+        let report = verify(&selection, &ports);
+
+        assert_eq!(
+            only_decision(&report),
+            &CleanupDecision::Hold(CleanupHoldReason::Symlink(fixture.artifact.clone()))
+        );
+    }
+
+    #[test]
+    fn verification_holds_when_the_target_is_replaced() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        std::fs::rename(&fixture.artifact, fixture.project.join("replaced-original")).unwrap();
+        std::fs::create_dir(&fixture.artifact).unwrap();
+        std::fs::write(fixture.artifact.join("index.js"), "new").unwrap();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+
+        let report = verify(&selection, &ports);
+
+        assert_eq!(
+            only_decision(&report),
+            &CleanupDecision::Hold(CleanupHoldReason::Replaced)
+        );
+    }
+
+    #[test]
+    fn verification_holds_when_a_listener_appears() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let before = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+        assert_eq!(
+            only_decision(&verify(&selection, &before)),
+            &CleanupDecision::Candidate
+        );
+        let ports = successful_ports(
+            vec![listener_in(&fixture.project)],
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1),
+        );
+
+        let report = verify(&selection, &ports);
+
+        assert_eq!(
+            only_decision(&report),
+            &CleanupDecision::Hold(CleanupHoldReason::Live)
+        );
+    }
+
+    #[test]
+    fn verification_holds_when_listener_acquisition_is_not_complete() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        for ports in [
+            Observation::Failure {
+                observed_at: SystemTime::UNIX_EPOCH,
+                issues: Vec::new(),
+            },
+            Observation::Partial {
+                value: Vec::new(),
+                observed_at: SystemTime::UNIX_EPOCH,
+                issues: Vec::new(),
+            },
+            Observation::InProgress,
+        ] {
+            let report = verify(&selection, &ports);
+            assert_eq!(
+                only_decision(&report),
+                &CleanupDecision::Hold(CleanupHoldReason::PortsUnavailable)
+            );
+        }
+    }
+
+    #[test]
+    fn verification_holds_when_the_parent_write_permission_is_removed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let original = std::fs::metadata(&fixture.project).unwrap().permissions();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+        assert_eq!(
+            only_decision(&verify(&selection, &ports)),
+            &CleanupDecision::Candidate
+        );
+        std::fs::set_permissions(&fixture.project, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let report = verify(&selection, &ports);
+
+        std::fs::set_permissions(&fixture.project, original).unwrap();
+        assert_eq!(
+            only_decision(&report),
+            &CleanupDecision::Hold(CleanupHoldReason::PermissionDenied(fixture.project.clone()))
+        );
+    }
+
+    #[test]
+    fn verification_report_is_invalid_after_the_target_changes_on_disk() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
+        let report = verify(&selection, &ports);
+        assert!(!report.is_stale_for(&[selection.clone()], &ports, None));
+
+        std::fs::remove_dir_all(&fixture.artifact).unwrap();
+
+        assert!(report.is_stale_for(&[selection], &ports, None));
+    }
+
+    #[test]
+    fn verification_report_is_invalid_after_selections_or_ports_change() {
+        let fixture = VerificationFixture::new();
+        let selection = fixture.selection();
+        let first_time = SystemTime::UNIX_EPOCH;
+        let ports = successful_ports(Vec::new(), first_time);
+        let report = verify(&selection, &ports);
+
+        assert!(!report.is_stale_for(&[selection.clone()], &ports, None));
+        assert!(report.is_stale_for(&[], &ports, None));
+        let refreshed =
+            successful_ports(Vec::new(), first_time + std::time::Duration::from_secs(1));
+        assert!(report.is_stale_for(&[selection], &refreshed, None));
     }
 }
