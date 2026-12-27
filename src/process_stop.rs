@@ -247,7 +247,10 @@ fn common_identity_matches(target: &ProcessStopTarget, listener: &Listener) -> b
 fn reused_endpoint_pid(listeners: &[Listener], target: &ProcessStopTarget) -> Option<u32> {
     listeners
         .iter()
-        .find(|listener| same_endpoint_except_process(&listener.key, &target.endpoint))
+        .find(|listener| {
+            listener.key != target.endpoint
+                && same_endpoint_except_process(&listener.key, &target.endpoint)
+        })
         .map(|listener| listener.key.pid)
 }
 
@@ -826,6 +829,9 @@ mod tests {
         let replacement = listener(11, 8080, "b", std::path::Path::new("/tmp"));
 
         assert_eq!(reused_endpoint_pid(&[replacement], &target), Some(11));
+
+        let unchanged = listener(10, 8080, "a", std::path::Path::new("/tmp"));
+        assert_eq!(reused_endpoint_pid(&[unchanged], &target), None);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
