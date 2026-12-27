@@ -37,6 +37,16 @@ jobs:
       - name: Audit read-only pseudo-terminal behavior
         run: python3 scripts/verify_readonly_pty.py
 
+      - name: Validate Linux trash primitives
+        if: runner.os == 'Linux'
+        run: python3 scripts/probe_trash_freedesktop.py
+        env:
+          REQUIRE_CROSS_MOUNT: '1'
+
+      - name: Validate macOS trash behavior
+        if: runner.os == 'macOS'
+        run: scripts/probe_trash_macos.sh
+
       - name: Build optimized binary
         run: cargo build --release --locked
 
