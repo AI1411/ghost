@@ -10,13 +10,16 @@ use ratatui::{
 };
 
 use crate::{
-    app::{list_capacity, AppTab, RenderSnapshot},
-    display::{sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle},
+    app::{artifact_key, list_capacity, storage_list_capacity, AppTab, RenderSnapshot},
+    display::{
+        sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
+    },
     domain::{ByteCount, Observation},
     overview::category_name,
     runtime::DiskScanStatus,
     summary::format_byte_count,
 };
+use std::time::SystemTime;
 
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     clear(frame);
@@ -182,27 +185,125 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
                 .is_none_or(|kind| item.artifact.kind == kind)
         })
         .collect::<Vec<_>>();
-    let capacity = list_capacity(height);
+    let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
+    let capacity = storage_list_capacity(height);
     let scroll = snapshot
         .interaction
         .scroll
         .min(filtered.len().saturating_sub(1));
-    let mut lines = vec![format!("STORAGE - {filter}")];
+    let selected_key = snapshot
+        .interaction
+        .selection_key
+        .as_ref()
+        .filter(|key| {
+            filtered
+                .iter()
+                .any(|item| artifact_key(&item.artifact.path) == **key)
+        })
+        .cloned()
+        .or_else(|| {
+            filtered
+                .first()
+                .map(|item| artifact_key(&item.artifact.path))
+        });
+    let mut lines = vec![format!(
+        "STORAGE - {filter} - {} items, {}",
+        filtered.len(),
+        format_byte_count(filtered_total)
+    )];
     lines.extend(
         filtered
             .iter()
             .skip(scroll)
             .take(capacity)
-            .map(|item| artifact_line(item, width)),
+            .map(|item| artifact_line(item, width, selected_key.as_deref())),
     );
     let remaining = filtered.len().saturating_sub(scroll + capacity);
     if remaining > 0 {
         lines.push(format!("... {remaining} more (PageDown)"));
     }
+    lines.push(String::new());
+    if let Some(selected) = selected_key.as_ref().and_then(|key| {
+        filtered
+            .iter()
+            .find(|item| artifact_key(&item.artifact.path) == *key)
+    }) {
+        lines.extend(selected_summary_lines(selected, width));
+    } else {
+        lines.push("SELECTED  none".to_string());
+    }
     lines
 }
 
-fn artifact_line(item: &crate::app::ArtifactPresentation, width: usize) -> String {
+fn selected_summary_lines(item: &crate::app::ArtifactPresentation, width: usize) -> Vec<String> {
+    let path = sanitize_path_bytes(&item.artifact.path);
+    let labels = judgment_labels(item).join(" ");
+    let listeners = if item.related_listeners.is_empty() {
+        "none".to_string()
+    } else {
+        item.related_listeners
+            .iter()
+            .map(|listener| {
+                format!(
+                    ":{} {}(pid {})",
+                    listener.key.port,
+                    listener
+                        .process_name
+                        .as_deref()
+                        .map(sanitize_text)
+                        .unwrap_or_else(|| "?".to_string()),
+                    listener.key.pid
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut lines = vec!["SELECTED".to_string()];
+    lines.extend(wrap_cells(&path, width.max(1)));
+    lines.extend([
+        format!(
+            "{} {} {} {}",
+            category_name(item.artifact.kind),
+            format_byte_count(item.artifact.size),
+            artifact_age(item),
+            labels
+        ),
+        format!("related listeners: {listeners}"),
+    ]);
+    lines
+}
+
+fn artifact_line(
+    item: &crate::app::ArtifactPresentation,
+    width: usize,
+    selected_key: Option<&str>,
+) -> String {
+    let labels = judgment_labels(item).join(" ");
+    let size = match item.artifact.size {
+        ByteCount::Unknown => "?".to_string(),
+        count => format_byte_count(count),
+    };
+    let path = truncate_cells_middle(
+        &sanitize_path_bytes(&item.artifact.path),
+        width.saturating_sub(42).max(8),
+    );
+    let key = artifact_key(&item.artifact.path);
+    let marker = if selected_key == Some(key.as_str()) {
+        ">"
+    } else {
+        " "
+    };
+    format!(
+        "{} {} {:>10} {:>7} {}",
+        marker,
+        path,
+        size,
+        artifact_age(item),
+        labels
+    )
+}
+
+fn judgment_labels(item: &crate::app::ArtifactPresentation) -> Vec<&'static str> {
     let mut labels = Vec::new();
     if item.live {
         labels.push("LIVE");
@@ -216,15 +317,32 @@ fn artifact_line(item: &crate::app::ArtifactPresentation, width: usize) -> Strin
     if item.size_partial || item.time_partial {
         labels.push("PARTIAL");
     }
-    let size = match item.artifact.size {
-        ByteCount::Unknown => "?".to_string(),
-        count => format_byte_count(count),
+    if item.artifact.shared_files {
+        labels.push("SHARED");
+    }
+    labels
+}
+
+fn artifact_age(item: &crate::app::ArtifactPresentation) -> String {
+    let Some(modified) = item.artifact.latest_modified.value else {
+        return "?".to_string();
     };
-    let path = truncate_cells_middle(
-        &sanitize_path_bytes(&item.artifact.path),
-        width.saturating_sub(24),
-    );
-    format!("{} {:>10} {}", path, size, labels.join(" "))
+    let Ok(duration) = SystemTime::now().duration_since(modified) else {
+        return "future".to_string();
+    };
+    format_elapsed(duration.as_secs())
+}
+
+fn format_elapsed(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s")
+    } else if seconds < 3_600 {
+        format!("{}m", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{}h", seconds / 3_600)
+    } else {
+        format!("{}d", seconds / 86_400)
+    }
 }
 
 fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
@@ -282,5 +400,90 @@ mod tests {
         assert!(share_display(caches, total).contains("20.7%"));
         assert_eq!(share_display(ByteCount::Unknown, total), "--");
         assert!(share_display(ByteCount::Exact(0), ByteCount::Exact(0)).contains("0.0%"));
+    }
+
+    #[test]
+    fn elapsed_display_uses_compact_units() {
+        assert_eq!(format_elapsed(0), "0s");
+        assert_eq!(format_elapsed(59), "59s");
+        assert_eq!(format_elapsed(60), "1m");
+        assert_eq!(format_elapsed(3_600), "1h");
+        assert_eq!(format_elapsed(86_400), "1d");
+    }
+
+    fn presentation(live: bool, port: u16) -> crate::app::ArtifactPresentation {
+        use crate::domain::{
+            AddressFamily, Artifact, ArtifactKind, DetectionReason, EndpointKey, Listener,
+            Measurement,
+        };
+        use crate::signals::{ArtifactSignals, LargeEvidence, OldEvidence};
+        use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
+
+        let artifact = Artifact {
+            path: PathBuf::from("/repo/app/node_modules"),
+            kind: ArtifactKind::Dependencies,
+            detection_reason: DetectionReason::NodeModulesWithPackageJson,
+            size: ByteCount::Exact(2 * 1024 * 1024 * 1024),
+            latest_modified: Measurement::complete(UNIX_EPOCH),
+            shared_files: false,
+            project_boundary: Some(PathBuf::from("/repo/app")),
+        };
+        let listener = Listener {
+            key: EndpointKey {
+                pid: 42,
+                start_token: "start".to_string(),
+                address_family: AddressFamily::Ipv4,
+                address: IpAddr::from([127, 0, 0, 1]),
+                scope_id: None,
+                port,
+            },
+            owner_uid: None,
+            process_name: Some("node".to_string()),
+            working_directory: Measurement::unknown(),
+            project_boundary: Some(PathBuf::from("/repo/app")),
+            started_at: Measurement::unknown(),
+            has_controlling_terminal: Some(true),
+        };
+        crate::app::ArtifactPresentation {
+            artifact,
+            live,
+            signals: ArtifactSignals {
+                old: Some(OldEvidence {
+                    latest_modified: UNIX_EPOCH,
+                    observed_at: UNIX_EPOCH,
+                    age_seconds: 60 * 86_400,
+                    threshold_seconds: 60 * 86_400,
+                }),
+                large: Some(LargeEvidence {
+                    bytes: 2 * 1024 * 1024 * 1024,
+                    lower_bound_only: false,
+                    threshold_bytes: 1024 * 1024 * 1024,
+                }),
+            },
+            size_partial: false,
+            time_partial: false,
+            related_listeners: vec![listener],
+        }
+    }
+
+    #[test]
+    fn simultaneous_judgments_put_live_first() {
+        let line = artifact_line(&presentation(true, 3000), 100, None);
+
+        assert!(line.find("LIVE").unwrap() < line.find("OLD").unwrap());
+        assert!(line.find("OLD").unwrap() < line.find("LARGE").unwrap());
+    }
+
+    #[test]
+    fn selected_summary_uses_only_the_current_items_listeners() {
+        let first = selected_summary_lines(&presentation(true, 3000), 100).join("\n");
+        let second = selected_summary_lines(&presentation(true, 4000), 20).join("\n");
+
+        assert!(first.contains(":3000 node(pid 42)"));
+        assert!(!first.contains(":4000"));
+        assert!(second.contains(":4000 node(pid 42)"));
+        assert!(second.replace('\n', "").contains("/repo/app/node_modules"));
+        assert!(!second.contains('…'));
+        assert!(!second.contains(":3000"));
     }
 }
