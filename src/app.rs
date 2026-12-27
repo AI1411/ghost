@@ -188,6 +188,9 @@ impl AppController {
                 self.interaction.detail_key = None;
                 self.interaction.detail_scroll = 0;
                 self.missing_listener = None;
+                if self.interaction.tab == AppTab::Ports {
+                    self.interaction.selection_key = self.current_port_keys().first().cloned();
+                }
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::SearchChar(character) => {
@@ -1026,6 +1029,31 @@ mod tests {
         app.handle_input(AppInput::Rescan, 10, 24, 80);
         app.handle_ports_result(2, PortsOutcome::Success { listeners: vec![] }, T0);
 
+        assert_eq!(
+            app.snapshot().missing_listener.as_ref().map(listener_key),
+            Some(listener_key(&original))
+        );
+    }
+
+    #[test]
+    fn entering_ports_selects_the_first_row_before_it_can_disappear() {
+        let mut app = AppController::new();
+        app.startup();
+        let original = listener(3000, Some("/repo/app"));
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![original.clone()],
+            },
+            T0,
+        );
+
+        app.handle_input(AppInput::NextTab, 0, 24, 80);
+        app.handle_input(AppInput::NextTab, 0, 24, 80);
+
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+        assert_eq!(app.interaction.selection_key, Some(listener_key(&original)));
+        app.handle_ports_result(2, PortsOutcome::Success { listeners: vec![] }, T0);
         assert_eq!(
             app.snapshot().missing_listener.as_ref().map(listener_key),
             Some(listener_key(&original))
