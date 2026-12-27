@@ -26,6 +26,24 @@ pub struct ScanCommand {
     pub paths: Vec<PathBuf>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ScanOrigin {
+    DefaultHome,
+    ExplicitPaths,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanRequest {
+    pub origin: ScanOrigin,
+    pub paths: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchPlan {
+    Run(ScanRequest),
+    ShowHelp,
+}
+
 impl Cli {
     pub fn parse_from<I, T>(args: I) -> Self
     where
@@ -34,28 +52,103 @@ impl Cli {
     {
         <Self as Parser>::parse_from(args)
     }
+
+    pub fn scan_request(&self) -> ScanRequest {
+        let paths = match &self.command {
+            Some(Command::Scan(command)) => command.paths.clone(),
+            None => Vec::new(),
+        };
+        let origin = if paths.is_empty() {
+            ScanOrigin::DefaultHome
+        } else {
+            ScanOrigin::ExplicitPaths
+        };
+
+        ScanRequest { origin, paths }
+    }
+
+    pub fn launch_plan(&self, stdin_is_tty: bool, stdout_is_tty: bool) -> LaunchPlan {
+        if stdin_is_tty && stdout_is_tty {
+            LaunchPlan::Run(self.scan_request())
+        } else {
+            LaunchPlan::ShowHelp
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use clap::error::ErrorKind;
+
     use super::*;
 
-    #[test]
-    fn parses_scan_paths_without_touching_the_os() {
-        let cli = Cli::parse_from(["ghost", "scan", "~/dev", "~/work"]);
+    fn try_parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        <Cli as Parser>::try_parse_from(args)
+    }
 
+    #[test]
+    fn bare_command_and_scan_produce_the_same_default_request() {
+        let bare = Cli::parse_from(["ghost"]).scan_request();
+        let scan = Cli::parse_from(["ghost", "scan"]).scan_request();
+
+        assert_eq!(bare, scan);
+        assert_eq!(bare.origin, ScanOrigin::DefaultHome);
+        assert!(bare.paths.is_empty());
+    }
+
+    #[test]
+    fn scan_keeps_explicit_paths_in_order() {
+        let cli = Cli::parse_from(["ghost", "scan", "~/dev", "~/work"]);
+        let request = cli.scan_request();
+
+        assert_eq!(request.origin, ScanOrigin::ExplicitPaths);
         assert_eq!(
-            cli.command,
-            Some(Command::Scan(ScanCommand {
-                paths: vec![PathBuf::from("~/dev"), PathBuf::from("~/work")]
-            }))
+            request.paths,
+            vec![PathBuf::from("~/dev"), PathBuf::from("~/work")]
         );
     }
 
     #[test]
-    fn bare_command_has_no_scan_arguments() {
+    fn scan_accepts_blank_japanese_and_hyphen_prefixed_paths() {
+        let cli = Cli::parse_from([
+            "ghost",
+            "scan",
+            " ",
+            "日本語/プロジェクト",
+            "--",
+            "-leading-hyphen",
+        ]);
+
+        assert_eq!(
+            cli.scan_request().paths,
+            vec![
+                PathBuf::from(" "),
+                PathBuf::from("日本語/プロジェクト"),
+                PathBuf::from("-leading-hyphen")
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_option_is_rejected_before_launch() {
+        let error = try_parse(&["ghost", "--unknown"]).expect_err("unknown option fails");
+
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+    }
+
+    #[test]
+    fn help_is_reported_by_clap() {
+        let error = try_parse(&["ghost", "--help"]).expect_err("help is not a successful parse");
+
+        assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+    }
+
+    #[test]
+    fn non_tty_launch_shows_help_without_running() {
         let cli = Cli::parse_from(["ghost"]);
 
-        assert_eq!(cli.command, None);
+        assert_eq!(cli.launch_plan(false, true), LaunchPlan::ShowHelp);
+        assert_eq!(cli.launch_plan(true, false), LaunchPlan::ShowHelp);
+        assert!(matches!(cli.launch_plan(true, true), LaunchPlan::Run(_)));
     }
 }
