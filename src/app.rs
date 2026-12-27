@@ -858,6 +858,18 @@ impl AppController {
                     None
                 } else {
                     let artifacts = std::mem::take(&mut self.artifacts_in_generation);
+                    if matches!(
+                        &completion,
+                        crate::disk_worker::DiskWorkerCompletion::Success
+                    ) {
+                        let present = artifacts
+                            .iter()
+                            .map(|artifact| artifact.path.as_path())
+                            .collect::<std::collections::HashSet<_>>();
+                        self.interaction
+                            .cleanup_selections
+                            .retain(|selection| present.contains(selection.path.as_path()));
+                    }
                     let completion = match completion {
                         crate::disk_worker::DiskWorkerCompletion::Success => {
                             DiskCompletion::Success { artifacts }
@@ -2419,6 +2431,43 @@ mod tests {
         app.interaction.selection_key = Some(artifact_key(&dependency.path));
         app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
         assert!(app.interaction.cleanup_selections.is_empty());
+    }
+
+    #[test]
+    fn successful_rescan_drops_cleanup_selections_whose_targets_are_gone() {
+        let mut app = AppController::new();
+        app.startup();
+        let dependency = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        add_artifacts_and_complete(&mut app, vec![dependency]);
+        app.interaction.tab = AppTab::Storage;
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        assert_eq!(app.interaction.cleanup_selections.len(), 1);
+
+        app.handle_input(AppInput::Rescan, 1, 24, 80);
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 2,
+            completion: DiskWorkerCompletion::Success,
+        });
+
+        assert!(app.interaction.cleanup_selections.is_empty());
+    }
+
+    #[test]
+    fn partial_rescan_keeps_cleanup_selections_until_their_state_is_known() {
+        let mut app = AppController::new();
+        app.startup();
+        let dependency = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        add_artifacts_and_complete(&mut app, vec![dependency]);
+        app.interaction.tab = AppTab::Storage;
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+
+        app.handle_input(AppInput::Rescan, 1, 24, 80);
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 2,
+            completion: DiskWorkerCompletion::Partial { issues: Vec::new() },
+        });
+
+        assert_eq!(app.interaction.cleanup_selections.len(), 1);
     }
 
     #[test]
