@@ -1015,6 +1015,21 @@ impl AppController {
                     None
                 } else {
                     let artifacts = std::mem::take(&mut self.artifacts_in_generation);
+                    if !matches!(
+                        &completion,
+                        crate::disk_worker::DiskWorkerCompletion::Failure { .. }
+                    ) {
+                        for selection in &mut self.interaction.cleanup_selections {
+                            if let Some(artifact) = artifacts
+                                .iter()
+                                .find(|artifact| artifact.path == selection.path)
+                            {
+                                selection.size_at_selection = artifact.size;
+                                selection.latest_modified_at_selection =
+                                    artifact.latest_modified.clone();
+                            }
+                        }
+                    }
                     if matches!(
                         &completion,
                         crate::disk_worker::DiskWorkerCompletion::Success
@@ -2900,6 +2915,39 @@ mod tests {
         });
 
         assert!(app.interaction.cleanup_selections.is_empty());
+    }
+
+    #[test]
+    fn rescan_refreshes_selected_cleanup_measurements_before_confirmation() {
+        let fixture = cleanup_fixture(ByteCount::Exact(100));
+        let mut app = cleanup_app(
+            &fixture,
+            PortsOutcome::Success {
+                listeners: Vec::new(),
+            },
+        );
+        assert_eq!(
+            app.interaction.cleanup_selections[0].size_at_selection,
+            ByteCount::Exact(100)
+        );
+
+        app.handle_input(AppInput::Rescan, 1, 24, 80);
+        let generation = app.runtime.disk_generation;
+        let mut measured = fixture.artifact.clone();
+        measured.size = ByteCount::Exact(200);
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation,
+            artifact: measured,
+        });
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation,
+            completion: DiskWorkerCompletion::Success,
+        });
+
+        assert_eq!(
+            app.interaction.cleanup_selections[0].size_at_selection,
+            ByteCount::Exact(200)
+        );
     }
 
     #[test]
