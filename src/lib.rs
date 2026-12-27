@@ -8,6 +8,7 @@ pub mod platform;
 pub mod scope;
 pub mod terminal;
 pub mod ui;
+pub mod volume;
 pub mod walk;
 
 pub const NAME: &str = "ghost";
