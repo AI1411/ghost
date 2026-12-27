@@ -2,6 +2,7 @@
 """Measure ghost's first render, input reflection, and shutdown during a 100k-file scan."""
 
 import argparse
+import codecs
 import json
 import os
 import platform
@@ -12,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 if os.name == "posix":
@@ -22,6 +24,86 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 GHOST = ROOT / "target" / "release" / "ghost"
+
+
+class TerminalScreen:
+    def __init__(self, width=80, height=24):
+        self.width = width
+        self.height = height
+        self.grid = [[" "] * width for _ in range(height)]
+        self.row = 0
+        self.col = 0
+        self.csi = None
+
+    def feed(self, text):
+        for char in text:
+            if self.csi is not None:
+                if self.csi == "" and char == "[":
+                    self.csi = "["
+                elif self.csi and "@" <= char <= "~":
+                    self.finish_csi(self.csi, char)
+                    self.csi = None
+                else:
+                    self.csi += char
+                continue
+            if char == "\x1b":
+                self.csi = ""
+            elif char == "\r":
+                self.col = 0
+            elif char == "\n":
+                self.row = min(self.height - 1, self.row + 1)
+            elif char == "\b":
+                self.col = max(0, self.col - 1)
+            elif char >= " " and not unicodedata.combining(char):
+                if self.row < self.height and self.col < self.width:
+                    self.grid[self.row][self.col] = char
+                width = 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+                self.col += width
+
+    def finish_csi(self, params, final):
+        if params.startswith("["):
+            params = params[1:]
+        if params.startswith("?"):
+            return
+        values = [part for part in params.split(";") if part and not part.startswith("?")]
+        def number(index, default):
+            try:
+                return int(values[index])
+            except (IndexError, ValueError):
+                return default
+        if final in ("H", "f"):
+            self.row = max(0, min(self.height - 1, number(0, 1) - 1))
+            self.col = max(0, min(self.width - 1, number(1, 1) - 1))
+        elif final == "A":
+            self.row = max(0, self.row - number(0, 1))
+        elif final == "B":
+            self.row = min(self.height - 1, self.row + number(0, 1))
+        elif final == "C":
+            self.col = min(self.width - 1, self.col + number(0, 1))
+        elif final == "D":
+            self.col = max(0, self.col - number(0, 1))
+        elif final == "J" and number(0, 0) == 2:
+            self.grid = [[" "] * self.width for _ in range(self.height)]
+            self.row = self.col = 0
+        elif final == "K":
+            mode = number(0, 0)
+            if mode == 0:
+                for col in range(self.col, self.width):
+                    self.grid[self.row][col] = " "
+            elif mode == 2:
+                self.grid[self.row] = [" "] * self.width
+
+    def lines(self):
+        return ["".join(row).rstrip() for row in self.grid]
+
+    def text(self):
+        return "\n".join(self.lines())
+
+    def selection_row(self):
+        for index, line in enumerate(self.lines(), start=1):
+            if line.startswith(">"):
+                return index
+        return None
 
 
 def create_fixture(root: Path, targets: int, files_per_target: int) -> Path:
@@ -48,18 +130,23 @@ def percentile_95(values):
     return ordered[index]
 
 
-def read_available(master, output):
+def read_available(master, decoder, screen):
     while True:
-        ready, _, _ = select.select([master], [], [], 0)
-        if not ready:
-            return
         try:
             chunk = os.read(master, 65536)
         except (BlockingIOError, OSError):
             return
         if not chunk:
             return
-        output.extend(chunk)
+        screen.feed(decoder.decode(chunk))
+
+
+def contains(screen, needle):
+    return needle in screen.text()
+
+
+def screen_without(screen, needle):
+    return needle not in screen.text()
 
 
 def run_trial(scan_root: Path, trial: int) -> dict:
@@ -77,92 +164,148 @@ def run_trial(scan_root: Path, trial: int) -> dict:
     )
     os.close(slave)
 
-    output = bytearray()
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    screen = TerminalScreen()
     first_output_ms = None
     operations = []
-    keys = []
-    for _ in range(5):
-        keys.extend([(b"\x1b[B", "move down"), (b"\x1b[A", "move up")])
-    keys.extend(
-        [
-            (b"2", "open storage"),
-            (b"/", "start search"),
-            (b"o", "narrow o"),
-            (b"d", "narrow od"),
-            (b"\r", "confirm search"),
-            (b"\x1b", "clear search"),
-            (b"3", "open ports"),
-        ]
-    )
-    key_index = 0
-    key_started_at = None
-    first_key_at = 0.2
-    key_interval = 0.035
+    missed = []
     quit_sent_at = None
     quit_ms = None
 
-    while process.poll() is None:
-        now = time.monotonic() - started
-        ready, _, _ = select.select([master], [], [], 0.005)
-        if ready:
-            before = len(output)
-            read_available(master, output)
-            if len(output) > before and first_output_ms is None:
-                first_output_ms = (time.monotonic() - started) * 1000
-            if key_started_at is not None and len(output) > before:
+    def pump(duration):
+        end = time.monotonic() + duration
+        while time.monotonic() < end:
+            ready, _, _ = select.select([master], [], [], max(0, end - time.monotonic()))
+            if ready:
+                read_available(master, decoder, screen)
+
+    while process.poll() is None and time.monotonic() - started < 5:
+        pump(0.05)
+        if "ghost - Overview" in screen.text() and "MACHINE" in screen.text():
+            first_output_ms = (time.monotonic() - started) * 1000
+            break
+    if first_output_ms is None:
+        process.kill()
+        process.wait()
+        os.close(master)
+        return {"trial": trial, "unmeasured": "first render was not visible", "ok": False}
+
+    movement = []
+    for _ in range(5):
+        movement.extend(
+            [
+                (b"\x1b[B", "move down", lambda s: s.selection_row() == 13),
+                (b"\x1b[A", "move up", lambda s: s.selection_row() == 12),
+            ]
+        )
+    keys = movement + [
+        (b"2", "open storage", lambda s: contains(s, "ghost - Storage")),
+        (b"f", "open filter", lambda s: contains(s, "FILTER 1[ ] dep")),
+        (b"1", "narrow to dependencies", lambda s: contains(s, "FILTER 1[x] dep")),
+        (b"\r", "close filter", lambda s: contains(s, "ghost - Storage") and screen_without(s, "FILTER")),
+    ]
+    for key, name, predicate in keys:
+        sent_at = time.monotonic()
+        os.write(master, key)
+        deadline = sent_at + 0.5
+        reflected = False
+        while time.monotonic() < deadline and process.poll() is None:
+            pump(0.005)
+            if predicate(screen):
                 operations.append(
-                    {
-                        "operation": keys[key_index - 1][1],
-                        "latency_ms": (time.monotonic() - key_started_at) * 1000,
-                    }
+                    {"operation": name, "latency_ms": (time.monotonic() - sent_at) * 1000}
                 )
-                key_started_at = None
-        now = time.monotonic() - started
-        if first_output_ms is not None and key_index < len(keys) and now >= first_key_at + key_index * key_interval:
-            read_available(master, output)
-            key_started_at = time.monotonic()
-            os.write(master, keys[key_index][0])
-            key_index += 1
-        if key_index >= len(keys) and quit_sent_at is None and now >= first_key_at + len(keys) * key_interval + 0.1:
-            quit_sent_at = time.monotonic()
+                reflected = True
+                break
+        if not reflected:
+            missed.append(name)
+            break
+
+    if not missed:
+        for key in (b"/", b"o", b"d"):
+            os.write(master, key)
+            pump(0.01)
+        sent_at = time.monotonic()
+        os.write(master, b"\r")
+        deadline = sent_at + 0.5
+        reflected = False
+        while time.monotonic() < deadline and process.poll() is None:
+            pump(0.005)
+            if contains(screen, "search: od"):
+                operations.append(
+                    {"operation": "confirm narrowing search", "latency_ms": (time.monotonic() - sent_at) * 1000}
+                )
+                reflected = True
+                break
+        if not reflected:
+            missed.append("confirm narrowing search")
+
+    if not missed:
+        sent_at = time.monotonic()
+        os.write(master, b"\x1b")
+        deadline = sent_at + 0.5
+        reflected = False
+        while time.monotonic() < deadline and process.poll() is None:
+            pump(0.005)
+            if contains(screen, "ghost - Storage") and screen_without(screen, "search: od"):
+                operations.append(
+                    {"operation": "clear search", "latency_ms": (time.monotonic() - sent_at) * 1000}
+                )
+                reflected = True
+                break
+        if not reflected:
+            missed.append("clear search")
+
+    if not missed:
+        sent_at = time.monotonic()
+        os.write(master, b"3")
+        deadline = sent_at + 0.5
+        reflected = False
+        while time.monotonic() < deadline and process.poll() is None:
+            pump(0.005)
+            if contains(screen, "ghost - Ports"):
+                operations.append(
+                    {"operation": "open ports", "latency_ms": (time.monotonic() - sent_at) * 1000}
+                )
+                reflected = True
+                break
+        if not reflected:
+            missed.append("open ports")
+
+    if process.poll() is None:
+        quit_sent_at = time.monotonic()
+        try:
             os.write(master, b"q")
-        if now > 8:
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
-            os.close(master)
-            return {"trial": trial, "unmeasured": "timed out", "ok": False}
-
-    exited_at = time.monotonic()
-    if quit_sent_at is not None:
-        quit_ms = (exited_at - quit_sent_at) * 1000
-    while True:
-        ready, _, _ = select.select([master], [], [], 0)
-        if not ready:
-            break
-        try:
-            chunk = os.read(master, 65536)
-        except (BlockingIOError, OSError):
-            break
-        if not chunk:
-            break
-        output.extend(chunk)
+        quit_ms = (time.monotonic() - quit_sent_at) * 1000
+    pump(0.05)
     os.close(master)
 
     latencies = [item["latency_ms"] for item in operations]
+    expected_count = len(keys) + 3
     return {
         "trial": trial,
         "first_output_ms": first_output_ms,
         "quit_ms": quit_ms,
         "operation_count": len(operations),
+        "expected_operation_count": expected_count,
         "operation_p95_ms": percentile_95(latencies),
         "operation_max_ms": max(latencies) if latencies else None,
         "operations": operations,
-        "scan_in_progress_during_input": b"scanning" in bytes(output),
+        "missed_operations": missed,
+        "scan_in_progress_during_input": "disk: scanning" in screen.text(),
         "ok": first_output_ms is not None
         and first_output_ms <= 1000
         and quit_ms is not None
         and quit_ms <= 1000
-        and len(operations) == len(keys)
+        and not missed
+        and len(operations) == expected_count
         and percentile_95(latencies) is not None
         and percentile_95(latencies) <= 100,
     }
@@ -202,6 +345,7 @@ def main() -> int:
             "regular_files": regular_files,
             "build": "cargo build --release",
             "cache_condition": "fixture reused across trials; filesystem cache warm after fixture creation",
+            "measurement_note": "input latency waits for the operation-specific terminal state, not merely any scan progress output",
             "trials": trials,
             "summary": {
                 "first_output_p95_ms": percentile_95(first_outputs),
@@ -218,13 +362,14 @@ def main() -> int:
             and summary["quit_p95_ms"] <= 1000,
             "operations_p95_within_100ms": summary["operation_p95_ms"] is not None
             and summary["operation_p95_ms"] <= 100,
+            "all_trials_measured": len(trials) == len(measured),
             "unmeasured_trials": len(trials) - len(measured),
         }
         result["ok"] = (
             result["evaluation"]["startup_within_1s"]
             and result["evaluation"]["quit_within_1s"]
             and result["evaluation"]["operations_p95_within_100ms"]
-            and result["evaluation"]["unmeasured_trials"] == 0
+            and result["evaluation"]["all_trials_measured"]
         )
         text = json.dumps(result, indent=2, sort_keys=True)
         print(text)
