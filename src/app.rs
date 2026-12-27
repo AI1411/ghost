@@ -486,7 +486,7 @@ impl AppController {
                     let visible_rows = if self.interaction.tab == AppTab::Storage {
                         storage_list_capacity(viewport_height)
                     } else {
-                        list_capacity(viewport_height)
+                        ports_list_capacity(viewport_height)
                     };
                     if next < self.interaction.scroll {
                         self.interaction.scroll = next;
@@ -546,7 +546,7 @@ impl AppController {
                     let visible_rows = if self.interaction.tab == AppTab::Storage {
                         storage_list_capacity(viewport_height)
                     } else {
-                        list_capacity(viewport_height)
+                        ports_list_capacity(viewport_height)
                     };
                     if next < self.interaction.scroll {
                         self.interaction.scroll = next;
@@ -1255,6 +1255,10 @@ pub fn artifact_key(path: &Path) -> String {
 
 pub fn list_capacity(viewport_height: usize) -> usize {
     viewport_height.saturating_sub(7).max(1)
+}
+
+pub fn ports_list_capacity(viewport_height: usize) -> usize {
+    viewport_height.saturating_sub(8).max(1)
 }
 
 pub fn storage_list_capacity(viewport_height: usize) -> usize {
@@ -2238,6 +2242,29 @@ mod tests {
         assert!(app.interaction.storage_kind_filters.is_empty());
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert!(!app.interaction.filter_modal);
+    }
+
+    #[test]
+    fn ports_selection_scrolls_when_it_reaches_the_last_visible_row() {
+        let mut app = AppController::new();
+        app.startup();
+        let listeners = (0..20)
+            .map(|index| {
+                let mut item = listener(3000 + index, None);
+                item.key.pid = index as u32 + 1;
+                item.key.start_token = format!("start-{index}");
+                item
+            })
+            .collect();
+        app.handle_ports_result(1, PortsOutcome::Success { listeners }, T0);
+        app.interaction.tab = AppTab::Ports;
+        app.interaction.selection_key = app.current_port_keys().first().cloned();
+
+        for _ in 0..16 {
+            app.handle_input(AppInput::MoveDown, 0, 24, 80);
+        }
+
+        assert_eq!(app.interaction.scroll, 1);
     }
 
     #[test]

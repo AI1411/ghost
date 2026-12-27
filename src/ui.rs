@@ -12,8 +12,9 @@ use ratatui::{
 use crate::{
     app::{
         artifact_key, artifact_matches_search, artifact_passes_filters, detail_capacity,
-        list_capacity, listener_key, listener_matches_search, overview_search_rows, sort_listeners,
-        storage_list_capacity, AppTab, OverviewSearchRow, RenderSnapshot,
+        list_capacity, listener_key, listener_matches_search, overview_search_rows,
+        ports_list_capacity, sort_listeners, storage_list_capacity, AppTab, OverviewSearchRow,
+        RenderSnapshot,
     },
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
@@ -659,7 +660,7 @@ fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
         return lines;
     }
 
-    let capacity = list_capacity(height);
+    let capacity = ports_list_capacity(height);
     let selected_key = snapshot
         .interaction
         .selection_key
