@@ -502,7 +502,7 @@ mod tests {
     fn verification_holds_when_the_target_is_replaced() {
         let fixture = VerificationFixture::new();
         let selection = fixture.selection();
-        std::fs::remove_dir_all(&fixture.artifact).unwrap();
+        std::fs::rename(&fixture.artifact, fixture.project.join("replaced-original")).unwrap();
         std::fs::create_dir(&fixture.artifact).unwrap();
         std::fs::write(fixture.artifact.join("index.js"), "new").unwrap();
         let ports = successful_ports(Vec::new(), SystemTime::UNIX_EPOCH);
