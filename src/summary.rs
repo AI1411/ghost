@@ -100,7 +100,7 @@ pub fn format_binary_bytes(bytes: u64) -> String {
         scale *= 1024;
     }
     if unit == 0 {
-        return format!("{} B", bytes);
+        return format!("{bytes} B");
     }
 
     let tenths = (bytes * 10 + scale / 2) / scale;
