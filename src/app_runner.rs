@@ -224,6 +224,7 @@ fn map_input(
             KeyCode::Char('q') => AppInput::Quit,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
             KeyCode::Esc => AppInput::Escape,
+            KeyCode::Char('r') => AppInput::Rescan,
             KeyCode::Char('i') => AppInput::ShowDiagnostics,
             KeyCode::Char('?') => AppInput::ShowHelp,
             KeyCode::Up => AppInput::MoveUp,
