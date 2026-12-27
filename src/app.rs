@@ -5,6 +5,7 @@ use crate::{
     disk_worker::DiskWorkerEvent,
     domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
     overview::{build_overview, OverviewMeasurement, OverviewModel},
+    port_detail::port_detail_lines,
     ports_poll::{PortsOutcome, PortsPollController},
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     signals::{evaluate_artifact_signals, ArtifactSignals},
@@ -334,6 +335,20 @@ impl AppController {
                     self.interaction.scroll = 0;
                     self.interaction.detail_key = None;
                     self.interaction.detail_scroll = 0;
+                } else if self.interaction.tab == AppTab::Ports
+                    && self.interaction.detail_key.is_none()
+                {
+                    let keys = self.current_port_keys();
+                    let selected = match self.interaction.selection_key.as_ref() {
+                        Some(key) if keys.contains(key) => Some(key.clone()),
+                        Some(_) => None,
+                        None => keys.first().cloned(),
+                    };
+                    let Some(selected) = selected else {
+                        return Vec::new();
+                    };
+                    self.interaction.detail_key = Some(selected);
+                    self.interaction.detail_scroll = 0;
                 } else if self.interaction.tab == AppTab::Storage
                     && self.interaction.detail_key.is_none()
                 {
@@ -490,17 +505,38 @@ impl AppController {
     }
 
     fn detail_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {
+        let snapshot = self.snapshot();
         let line_count = self
             .interaction
             .detail_key
             .as_ref()
-            .and_then(|key| {
-                self.snapshot()
-                    .artifacts
-                    .into_iter()
-                    .find(|artifact| artifact_key(&artifact.artifact.path) == *key)
+            .map(|key| {
+                if self.interaction.tab == AppTab::Ports {
+                    snapshot
+                        .ports
+                        .value()
+                        .and_then(|listeners| {
+                            listeners
+                                .iter()
+                                .find(|listener| listener_key(listener) == *key)
+                                .or(snapshot
+                                    .missing_listener
+                                    .as_ref()
+                                    .filter(|listener| listener_key(listener) == *key))
+                        })
+                        .map(|listener| {
+                            port_detail_lines(listener, &snapshot.artifacts, viewport_width).len()
+                        })
+                        .unwrap_or(1)
+                } else {
+                    snapshot
+                        .artifacts
+                        .iter()
+                        .find(|artifact| artifact_key(&artifact.artifact.path) == *key)
+                        .map(|artifact| storage_detail_lines(artifact, viewport_width).len())
+                        .unwrap_or(1)
+                }
             })
-            .map(|artifact| storage_detail_lines(&artifact, viewport_width).len())
             .unwrap_or(1);
         line_count.saturating_sub(detail_capacity(viewport_height))
     }
@@ -1077,6 +1113,25 @@ mod tests {
         };
 
         assert_eq!(app.current_port_keys().first(), Some(&listener_key(&low)));
+    }
+
+    #[test]
+    fn enter_on_ports_opens_the_selected_listener_detail() {
+        let mut app = AppController::new();
+        app.startup();
+        app.interaction.tab = AppTab::Ports;
+        let listener = listener(3000, Some("/repo/app"));
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![listener.clone()],
+            },
+            T0,
+        );
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        assert_eq!(app.interaction.detail_key, Some(listener_key(&listener)));
     }
 
     #[test]
