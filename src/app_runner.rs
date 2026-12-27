@@ -45,6 +45,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
     let mut app = AppController::new();
     app.set_scan_roots(plan.roots.clone());
     app.set_mount_table(plan.mount_table.clone());
+    app.set_volume_path(plan.home.clone());
     let mut disk_worker = DiskScanSupervisor::new();
     let (ports_tx, ports_rx) = channel();
     let mut ports = PortScanSupervisor::new(plan.mount_table.clone());
