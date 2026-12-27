@@ -66,24 +66,49 @@ def ghost_child_of(shell_pid: int):
     return None
 
 
+def linux_network_socket_inodes() -> set:
+    inodes = set()
+    for table in ("tcp", "tcp6", "udp", "udp6"):
+        try:
+            lines = Path(f"/proc/net/{table}").read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) > 9:
+                inodes.add(fields[9])
+    return inodes
+
+
 def socket_fds_linux(pid: int):
     fd_dir = Path(f"/proc/{pid}/fd")
     if not fd_dir.exists():
-        return []
+        return [], []
     sockets = []
+    network = []
+    network_inodes = linux_network_socket_inodes()
     for fd in fd_dir.iterdir():
         try:
-            if os.readlink(fd).startswith("socket:"):
-                sockets.append(fd.name)
+            target = os.readlink(fd)
         except OSError:
-            pass
-    return sockets
+            continue
+        if target.startswith("socket:["):
+            inode = target.removeprefix("socket:[").removesuffix("]")
+            sockets.append({"fd": fd.name, "inode": inode})
+            if inode in network_inodes:
+                network.append({"fd": fd.name, "inode": inode})
+    return sockets, network
 
 
 def network_audit(pid: int) -> dict:
     if platform.system() == "Linux":
-        sockets = socket_fds_linux(pid)
-        return {"method": "/proc/pid/fd", "sockets": sockets, "ok": not sockets}
+        sockets, network = socket_fds_linux(pid)
+        return {
+            "method": "/proc/pid/fd with /proc/net tcp/udp tables",
+            "sockets": sockets,
+            "network_sockets": network,
+            "ok": not network,
+        }
     output = subprocess.run(
         ["lsof", "-nP", "-a", "-p", str(pid), "-i"],
         stdout=subprocess.PIPE,
