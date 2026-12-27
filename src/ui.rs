@@ -11,7 +11,7 @@ use ratatui::{
 
 use crate::{
     app::{AppTab, RenderSnapshot},
-    display::{sanitize_path_bytes, sanitize_text, truncate_cells},
+    display::{sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle},
     domain::{ByteCount, Observation},
     overview::category_name,
     runtime::DiskScanStatus,
@@ -220,7 +220,7 @@ fn artifact_line(item: &crate::app::ArtifactPresentation, width: usize) -> Strin
         ByteCount::Unknown => "?".to_string(),
         count => format_byte_count(count),
     };
-    let path = truncate_cells(
+    let path = truncate_cells_middle(
         &sanitize_path_bytes(&item.artifact.path),
         width.saturating_sub(24),
     );
