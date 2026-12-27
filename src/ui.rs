@@ -11,7 +11,7 @@ use ratatui::{
 
 use crate::{
     app::{AppTab, RenderSnapshot},
-    display::{sanitize_path_bytes, truncate_cells},
+    display::{sanitize_path_bytes, sanitize_text, truncate_cells},
     domain::{ByteCount, Observation},
     overview::category_name,
     runtime::DiskScanStatus,
@@ -217,7 +217,11 @@ fn ports_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<String> {
     let mut lines = vec!["PORTS".to_string()];
     if let Some(listeners) = snapshot.ports.value() {
         lines.extend(listeners.iter().take(20).map(|listener| {
-            let name = listener.process_name.as_deref().unwrap_or("?");
+            let name = listener
+                .process_name
+                .as_deref()
+                .map(sanitize_text)
+                .unwrap_or_else(|| "?".to_string());
             truncate_cells(
                 &format!(
                     "{:>5} pid {:>5} {} {}",
