@@ -11,7 +11,8 @@ use ratatui::{
 
 use crate::{
     app::{
-        artifact_key, detail_capacity, list_capacity, storage_list_capacity, AppTab, RenderSnapshot,
+        artifact_key, detail_capacity, list_capacity, listener_key, storage_list_capacity, AppTab,
+        RenderSnapshot,
     },
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
@@ -22,7 +23,7 @@ use crate::{
     storage_detail::storage_detail_lines,
     summary::format_byte_count,
 };
-use std::time::SystemTime;
+use std::{collections::HashSet, time::SystemTime};
 
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     clear(frame);
@@ -409,41 +410,146 @@ fn format_elapsed(seconds: u64) -> String {
 }
 
 fn ports_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
-    let mut lines = vec!["PORTS".to_string()];
-    if let Some(listeners) = snapshot.ports.value() {
-        let capacity = list_capacity(height);
-        let scroll = snapshot
-            .interaction
-            .scroll
-            .min(listeners.len().saturating_sub(1));
-        lines.extend(
-            listeners
-                .iter()
-                .skip(scroll)
-                .take(capacity)
-                .map(|listener| {
-                    let name = listener
-                        .process_name
-                        .as_deref()
-                        .map(sanitize_text)
-                        .unwrap_or_else(|| "?".to_string());
-                    truncate_cells(
-                        &format!(
-                            "{:>5} pid {:>5} {} {}",
-                            listener.key.port, listener.key.pid, name, listener.key.address
-                        ),
-                        width,
-                    )
-                }),
-        );
-        let remaining = listeners.len().saturating_sub(scroll + capacity);
-        if remaining > 0 {
-            lines.push(format!("... {remaining} more (PageDown)"));
-        }
+    let Some(listeners) = snapshot.ports.value() else {
+        return vec!["PORTS".to_string(), "listeners unavailable".to_string()];
+    };
+    let mut rows = listeners.clone();
+    rows.sort_by(|left, right| left.key.cmp(&right.key));
+    let endpoint_count = rows.len();
+    let process_count = rows
+        .iter()
+        .map(|listener| (listener.key.pid, listener.key.start_token.clone()))
+        .collect::<HashSet<_>>()
+        .len();
+    let detached_count = rows
+        .iter()
+        .filter(|listener| listener.has_controlling_terminal == Some(false))
+        .count();
+    let stale = if matches!(snapshot.ports, Observation::Stale { .. }) {
+        " · stale"
     } else {
-        lines.push("listeners unavailable".to_string());
+        ""
+    };
+    let mut lines = vec![
+        "PORTS  /  TCP listeners".to_string(),
+        format!(
+            "{endpoint_count} endpoints · {process_count} processes · {detached_count} detached{stale}"
+        ),
+        "BIND ADDRESS         PROCESS       PID  UPTIME TTY   SIGNAL".to_string(),
+    ];
+
+    if let Some(missing) = &snapshot.missing_listener {
+        rows.push(missing.clone());
+    }
+    if rows.is_empty() {
+        lines.push("no listeners".to_string());
+        return lines;
+    }
+
+    let capacity = list_capacity(height);
+    let selected_key = snapshot
+        .interaction
+        .selection_key
+        .clone()
+        .or_else(|| rows.first().map(listener_key));
+    let scroll = snapshot
+        .interaction
+        .scroll
+        .min(rows.len().saturating_sub(1));
+    for listener in rows.iter().skip(scroll).take(capacity) {
+        let key = listener_key(listener);
+        let missing = snapshot
+            .missing_listener
+            .as_ref()
+            .is_some_and(|missing| listener_key(missing) == key);
+        lines.push(listener_row(
+            listener,
+            selected_key.as_deref() == Some(key.as_str()),
+            missing,
+            width,
+        ));
+    }
+    let remaining = rows.len().saturating_sub(scroll + capacity);
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more (PageDown)"));
+    }
+    if let Some(key) = selected_key {
+        if let Some(listener) = rows.iter().find(|listener| listener_key(listener) == key) {
+            if snapshot
+                .missing_listener
+                .as_ref()
+                .is_some_and(|missing| listener_key(missing) == key)
+            {
+                lines.push("selected: No longer listening".to_string());
+            } else if let Some(working_directory) = listener.working_directory.value.as_ref() {
+                lines.push(format!(
+                    "working dir {}",
+                    truncate_cells_middle(
+                        &sanitize_path_bytes(working_directory),
+                        width.saturating_sub(13).max(1)
+                    )
+                ));
+            }
+        }
     }
     lines
+}
+
+fn listener_row(
+    listener: &crate::domain::Listener,
+    selected: bool,
+    missing: bool,
+    width: usize,
+) -> String {
+    let marker = if selected { "›" } else { " " };
+    let endpoint = endpoint_display(listener);
+    let process = listener
+        .process_name
+        .as_deref()
+        .map(sanitize_text)
+        .unwrap_or_else(|| "?".to_string());
+    let uptime = listener
+        .started_at
+        .value
+        .map(|started| {
+            let elapsed = SystemTime::now()
+                .duration_since(started)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            format_elapsed(elapsed)
+        })
+        .unwrap_or_else(|| "--".to_string());
+    let tty = match listener.has_controlling_terminal {
+        Some(true) => "tty",
+        Some(false) => "none",
+        None => "?",
+    };
+    let signal = if missing {
+        "No longer listening"
+    } else if listener.has_controlling_terminal == Some(false) {
+        "DETACHED"
+    } else {
+        "—"
+    };
+    truncate_cells(
+        &format!(
+            "{marker}{endpoint:<21} {process:<12} {:>5} {:>6} {:<5} {signal}",
+            listener.key.pid, uptime, tty
+        ),
+        width,
+    )
+}
+
+fn endpoint_display(listener: &crate::domain::Listener) -> String {
+    let key = &listener.key;
+    if key.address.is_unspecified() {
+        return format!("*:{}", key.port);
+    }
+    if key.address.is_ipv6() {
+        format!("[{}]:{}", key.address, key.port)
+    } else {
+        format!("{}:{}", key.address, key.port)
+    }
 }
 
 #[cfg(test)]
@@ -561,6 +667,7 @@ mod tests {
             disk_target_count: 0,
             measured_bytes: ByteCount::Exact(0),
             ports: Observation::NotStarted,
+            missing_listener: None,
             volume: None,
             overview: build_overview(
                 &[],
@@ -595,6 +702,73 @@ mod tests {
             Some(artifact_key(std::path::Path::new("/repo/app/node_modules")))
         );
         assert!(!missing);
+    }
+
+    #[test]
+    fn ports_summary_counts_endpoints_and_processes_separately() {
+        use crate::domain::{AddressFamily, EndpointKey, Listener, Measurement};
+        use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
+
+        fn port_listener(pid: u32, token: &str, ipv6: bool, port: u16, tty: bool) -> Listener {
+            Listener {
+                key: EndpointKey {
+                    pid,
+                    start_token: token.to_string(),
+                    address_family: if ipv6 {
+                        AddressFamily::Ipv6
+                    } else {
+                        AddressFamily::Ipv4
+                    },
+                    address: if ipv6 {
+                        "::1".parse().unwrap()
+                    } else {
+                        IpAddr::from([127, 0, 0, 1])
+                    },
+                    scope_id: None,
+                    port,
+                },
+                owner_uid: None,
+                process_name: Some("node".to_string()),
+                working_directory: Measurement::complete(PathBuf::from("/repo/app")),
+                project_boundary: None,
+                started_at: Measurement::complete(UNIX_EPOCH),
+                has_controlling_terminal: Some(tty),
+            }
+        }
+
+        let mut listeners = vec![
+            port_listener(1, "node", false, 3000, true),
+            port_listener(1, "node", true, 3000, true),
+        ];
+        listeners.extend(
+            (2..=7).map(|pid| {
+                port_listener(pid, &pid.to_string(), false, (3000 + pid) as u16, pid != 7)
+            }),
+        );
+        assert_eq!(listeners.len(), 8);
+        let processes = listeners
+            .iter()
+            .map(|listener| (listener.key.pid, listener.key.start_token.clone()))
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        assert_eq!(processes, 7);
+
+        let rows = listeners
+            .iter()
+            .map(|listener| listener_row(listener, false, false, 100))
+            .collect::<Vec<_>>();
+        assert!(rows.iter().any(|row| row.contains("127.0.0.1:3000")));
+        assert!(rows.iter().any(|row| row.contains("[::1]:3000")));
+        assert!(rows.iter().any(|row| row.contains("DETACHED")));
+    }
+
+    #[test]
+    fn missing_listener_row_says_no_longer_listening() {
+        let item = presentation(true, 3000);
+        let listener = item.related_listeners[0].clone();
+        let line = listener_row(&listener, true, true, 100);
+
+        assert!(line.contains("No longer listening"));
     }
 
     #[test]

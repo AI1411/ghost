@@ -80,6 +80,7 @@ pub struct RenderSnapshot {
     pub disk_target_count: usize,
     pub measured_bytes: ByteCount,
     pub ports: Observation<Vec<Listener>>,
+    pub missing_listener: Option<Listener>,
     pub volume: Option<VolumeUsage>,
     pub overview: OverviewModel,
     pub artifacts: Vec<ArtifactPresentation>,
@@ -101,6 +102,7 @@ pub struct AppController {
     pub ports_scheduler: PortsPollController,
     artifacts_in_generation: Vec<Artifact>,
     volume: Option<VolumeUsage>,
+    missing_listener: Option<Listener>,
     interaction: InteractionState,
     quitting: bool,
 }
@@ -112,6 +114,7 @@ impl AppController {
             ports_scheduler: PortsPollController::new(),
             artifacts_in_generation: Vec::new(),
             volume: None,
+            missing_listener: None,
             interaction: InteractionState::default(),
             quitting: false,
         }
@@ -167,6 +170,7 @@ impl AppController {
                 self.interaction.scroll = 0;
                 self.interaction.detail_key = None;
                 self.interaction.detail_scroll = 0;
+                self.missing_listener = None;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::SearchChar(character) => {
@@ -200,8 +204,12 @@ impl AppController {
                         current.saturating_sub(1)
                     };
                     self.interaction.selected_category = Some(overview.categories[next].kind);
-                } else if self.interaction.tab == AppTab::Storage {
-                    let keys = self.current_storage_keys();
+                } else if matches!(self.interaction.tab, AppTab::Storage | AppTab::Ports) {
+                    let keys = if self.interaction.tab == AppTab::Storage {
+                        self.current_storage_keys()
+                    } else {
+                        self.current_port_keys()
+                    };
                     if keys.is_empty() {
                         return Vec::new();
                     }
@@ -217,7 +225,11 @@ impl AppController {
                         _ => unreachable!(),
                     };
                     self.interaction.selection_key = Some(keys[next].clone());
-                    let visible_rows = storage_list_capacity(viewport_height);
+                    let visible_rows = if self.interaction.tab == AppTab::Storage {
+                        storage_list_capacity(viewport_height)
+                    } else {
+                        list_capacity(viewport_height)
+                    };
                     if next < self.interaction.scroll {
                         self.interaction.scroll = next;
                     } else if next >= self.interaction.scroll + visible_rows {
@@ -252,8 +264,12 @@ impl AppController {
                 } else {
                     list_capacity(viewport_height)
                 };
-                if self.interaction.tab == AppTab::Storage {
-                    let keys = self.current_storage_keys();
+                if matches!(self.interaction.tab, AppTab::Storage | AppTab::Ports) {
+                    let keys = if self.interaction.tab == AppTab::Storage {
+                        self.current_storage_keys()
+                    } else {
+                        self.current_port_keys()
+                    };
                     if keys.is_empty() {
                         return Vec::new();
                     }
@@ -269,7 +285,11 @@ impl AppController {
                         current.saturating_sub(page)
                     };
                     self.interaction.selection_key = Some(keys[next].clone());
-                    let visible_rows = storage_list_capacity(viewport_height);
+                    let visible_rows = if self.interaction.tab == AppTab::Storage {
+                        storage_list_capacity(viewport_height)
+                    } else {
+                        list_capacity(viewport_height)
+                    };
                     if next < self.interaction.scroll {
                         self.interaction.scroll = next;
                     } else if next >= self.interaction.scroll + visible_rows {
@@ -397,6 +417,35 @@ impl AppController {
         if request_id == self.runtime.ports_request {
             self.ports_scheduler.complete_scan();
         }
+        if self.interaction.tab == AppTab::Ports {
+            if let Some(selected_key) = self.interaction.selection_key.as_ref() {
+                let next_listeners = match &outcome {
+                    PortsOutcome::Success { listeners }
+                    | PortsOutcome::Partial { listeners, .. } => Some(listeners),
+                    PortsOutcome::Failure { .. } => None,
+                };
+                if let Some(next_listeners) = next_listeners {
+                    if next_listeners
+                        .iter()
+                        .any(|listener| listener_key(listener) == *selected_key)
+                    {
+                        self.missing_listener = None;
+                    } else if let Some(previous) = self
+                        .runtime
+                        .ports
+                        .value()
+                        .and_then(|listeners| {
+                            listeners
+                                .iter()
+                                .find(|listener| listener_key(listener) == *selected_key)
+                        })
+                        .cloned()
+                    {
+                        self.missing_listener = Some(previous);
+                    }
+                }
+            }
+        }
         reduce(
             &mut self.runtime,
             RuntimeEvent::PortsCompleted {
@@ -434,6 +483,19 @@ impl AppController {
             .map(|artifact| storage_detail_lines(&artifact, viewport_width).len())
             .unwrap_or(1);
         line_count.saturating_sub(detail_capacity(viewport_height))
+    }
+
+    fn current_port_keys(&self) -> Vec<String> {
+        let mut keys = self
+            .runtime
+            .ports
+            .value()
+            .map(|listeners| listeners.iter().map(listener_key).collect::<Vec<_>>())
+            .unwrap_or_default();
+        if let Some(missing) = &self.missing_listener {
+            keys.push(listener_key(missing));
+        }
+        keys
     }
 
     fn current_storage_keys(&self) -> Vec<String> {
@@ -542,6 +604,7 @@ impl AppController {
             disk_target_count: self.runtime.disk.target_count,
             measured_bytes: self.runtime.disk.measured_bytes,
             ports: self.runtime.ports.clone(),
+            missing_listener: self.missing_listener.clone(),
             volume: self.volume.clone(),
             overview,
             artifacts,
@@ -562,6 +625,19 @@ fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<
         crate::runtime::DiskScanStatus::InProgress => in_generation.to_vec(),
         _ => Vec::new(),
     }
+}
+
+pub fn listener_key(listener: &Listener) -> String {
+    let key = &listener.key;
+    format!(
+        "{}|{}|{:?}|{}|{}|{}",
+        key.pid,
+        key.start_token,
+        key.address_family,
+        key.address,
+        key.scope_id.unwrap_or(0),
+        key.port
+    )
 }
 
 pub fn artifact_key(path: &Path) -> String {
@@ -913,6 +989,41 @@ mod tests {
         assert_eq!(app.interaction.detail_key, None);
         assert_eq!(app.interaction.selection_key, Some(key));
         assert_eq!(app.interaction.scroll, 3);
+    }
+
+    #[test]
+    fn vanished_selected_listener_stays_selected_instead_of_reused_pid() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut original = listener(3000, Some("/repo/app"));
+        original.key.pid = 42;
+        original.key.start_token = "original".to_string();
+        app.interaction.tab = AppTab::Ports;
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![original.clone()],
+            },
+            T0,
+        );
+        app.interaction.selection_key = Some(listener_key(&original));
+
+        let mut reused = original.clone();
+        reused.key.start_token = "reused".to_string();
+        app.handle_ports_result(
+            2,
+            PortsOutcome::Success {
+                listeners: vec![reused],
+            },
+            T0,
+        );
+
+        assert_eq!(app.interaction.selection_key, Some(listener_key(&original)));
+        let snapshot = app.snapshot();
+        assert_eq!(
+            snapshot.missing_listener.as_ref().map(listener_key),
+            Some(listener_key(&original))
+        );
     }
 
     #[test]
