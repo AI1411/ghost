@@ -1,4 +1,7 @@
-use std::{path::Path, time::SystemTime};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use crate::{
     cleanup::{
@@ -20,7 +23,7 @@ use crate::{
     scope::ScanRoot,
     signals::{evaluate_artifact_signals, ArtifactSignals},
     storage_detail::storage_detail_lines,
-    volume::VolumeUsage,
+    volume::{measure_volume, VolumeUsage},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +112,8 @@ pub enum CleanupReviewFocus {
 pub struct CleanupReviewState {
     pub report: CleanupVerificationReport,
     pub focus: CleanupReviewFocus,
+    pub execution: Option<CleanupExecutionReport>,
+    pub volume_before_execution: Option<VolumeUsage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +254,7 @@ pub struct AppController {
     pub ports_scheduler: PortsPollController,
     artifacts_in_generation: Vec<Artifact>,
     volume: Option<VolumeUsage>,
+    volume_path: Option<PathBuf>,
     missing_listener: Option<Listener>,
     interaction: InteractionState,
     scan_roots: Vec<ScanRoot>,
@@ -267,6 +273,7 @@ impl AppController {
             ports_scheduler: PortsPollController::new(),
             artifacts_in_generation: Vec::new(),
             volume: None,
+            volume_path: None,
             missing_listener: None,
             interaction: InteractionState::default(),
             scan_roots: Vec::new(),
@@ -300,6 +307,10 @@ impl AppController {
 
     pub fn set_mount_table(&mut self, mount_table: Option<MountTable>) {
         self.mount_table = mount_table;
+    }
+
+    pub fn set_volume_path(&mut self, path: PathBuf) {
+        self.volume_path = Some(path);
     }
 
     #[cfg(test)]
@@ -366,7 +377,12 @@ impl AppController {
         if self.interaction.cleanup_review.is_some()
             && !matches!(input, AppInput::Quit | AppInput::Resize)
         {
-            return self.handle_cleanup_review_input(input, viewport_height, viewport_width);
+            return self.handle_cleanup_review_input(
+                input,
+                now_ms,
+                viewport_height,
+                viewport_width,
+            );
         }
         if (self.interaction.diagnostics_open || self.interaction.help_open)
             && input == AppInput::Enter
@@ -409,11 +425,7 @@ impl AppController {
                         }
                     }
                 }
-                self.artifacts_in_generation.clear();
-                self.volume = None;
-                self.ports_scheduler.scan_started(now_ms);
-                let effects = reduce(&mut self.runtime, RuntimeEvent::RescanRequested);
-                let mut actions: Vec<_> = effects.into_iter().filter_map(effect_action).collect();
+                let mut actions = self.start_remeasurement(now_ms);
                 actions.push(AppAction::Render(Box::new(self.snapshot())));
                 actions
             }
@@ -508,6 +520,8 @@ impl AppController {
                 self.interaction.cleanup_review = Some(CleanupReviewState {
                     report: self.verify_cleanup(),
                     focus: CleanupReviewFocus::Cancel,
+                    execution: None,
+                    volume_before_execution: None,
                 });
                 self.interaction.overlay_scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
@@ -1204,14 +1218,57 @@ impl AppController {
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }
 
+    fn start_remeasurement(&mut self, now_ms: u64) -> Vec<AppAction> {
+        self.artifacts_in_generation.clear();
+        self.volume = None;
+        self.ports_scheduler.scan_started(now_ms);
+        reduce(&mut self.runtime, RuntimeEvent::RescanRequested)
+            .into_iter()
+            .filter_map(effect_action)
+            .collect()
+    }
+
     fn handle_cleanup_review_input(
         &mut self,
         input: AppInput,
+        now_ms: u64,
         viewport_height: usize,
         viewport_width: usize,
     ) -> Vec<AppAction> {
         if self.interaction.cleanup_review.is_none() {
             return Vec::new();
+        }
+        if self
+            .interaction
+            .cleanup_review
+            .as_ref()
+            .is_some_and(|review| review.execution.is_some())
+        {
+            match input {
+                AppInput::MoveUp | AppInput::MoveDown => {
+                    let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
+                    self.interaction.overlay_scroll = if input == AppInput::MoveDown {
+                        (self.interaction.overlay_scroll + 1).min(max_scroll)
+                    } else {
+                        self.interaction.overlay_scroll.saturating_sub(1)
+                    };
+                }
+                AppInput::PageUp | AppInput::PageDown => {
+                    let page = detail_capacity(viewport_height);
+                    let max_scroll = self.overlay_max_scroll(viewport_height, viewport_width);
+                    self.interaction.overlay_scroll = if input == AppInput::PageDown {
+                        (self.interaction.overlay_scroll + page).min(max_scroll)
+                    } else {
+                        self.interaction.overlay_scroll.saturating_sub(page)
+                    };
+                }
+                AppInput::Enter | AppInput::Escape => {
+                    self.interaction.cleanup_review = None;
+                    self.interaction.overlay_scroll = 0;
+                }
+                _ => return Vec::new(),
+            }
+            return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
         match input {
             AppInput::OpenCleanupReview => {
@@ -1264,6 +1321,11 @@ impl AppController {
                         .map(|review| review.report.clone());
                     if let Some(report) = report {
                         if !self.cleanup_review_stale() && report.movable_count() > 0 {
+                            let volume_before_execution = self
+                                .volume_path
+                                .as_deref()
+                                .and_then(|path| measure_volume(path).ok())
+                                .or_else(|| self.volume.clone());
                             let execution = (self.cleanup_executor)(
                                 &report,
                                 self.mount_table.as_ref(),
@@ -1280,9 +1342,16 @@ impl AppController {
                             self.interaction.cleanup_selections.retain(|selection| {
                                 !moved_paths.contains(&selection.path.as_path())
                             });
-                            self.cleanup_execution = Some(execution);
-                            self.interaction.cleanup_review = None;
+                            self.cleanup_execution = Some(execution.clone());
+                            if let Some(review) = self.interaction.cleanup_review.as_mut() {
+                                review.execution = Some(execution);
+                                review.volume_before_execution = volume_before_execution;
+                                review.focus = CleanupReviewFocus::Cancel;
+                            }
                             self.interaction.overlay_scroll = 0;
+                            let mut actions = self.start_remeasurement(now_ms);
+                            actions.push(AppAction::Render(Box::new(self.snapshot())));
+                            return actions;
                         }
                     }
                 }
@@ -2938,6 +3007,73 @@ mod tests {
         }
     }
 
+    static UNKNOWN_OUTCOME_EXECUTIONS: std::sync::atomic::AtomicUsize =
+        std::sync::atomic::AtomicUsize::new(0);
+
+    fn outcome_cleanup_executor(
+        report: &CleanupVerificationReport,
+        _mount_table: Option<&MountTable>,
+        executed_at: SystemTime,
+    ) -> CleanupExecutionReport {
+        use crate::cleanup::{CleanupDecision, CleanupItemExecution};
+
+        CleanupExecutionReport {
+            executed_at,
+            items: report
+                .items
+                .iter()
+                .map(|item| {
+                    let status = match &item.decision {
+                        CleanupDecision::Hold(reason) => {
+                            CleanupExecutionStatus::Held(reason.clone())
+                        }
+                        CleanupDecision::Candidate => match item.selection.size_at_selection {
+                            ByteCount::Exact(200) => {
+                                UNKNOWN_OUTCOME_EXECUTIONS
+                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                CleanupExecutionStatus::Unknown {
+                                    reason: "test unknown outcome".to_string(),
+                                }
+                            }
+                            ByteCount::Exact(300) => CleanupExecutionStatus::Failed {
+                                reason: "test failed outcome".to_string(),
+                            },
+                            _ => CleanupExecutionStatus::Moved {
+                                destination: item.selection.path.with_file_name("trashed"),
+                            },
+                        },
+                    };
+                    CleanupItemExecution {
+                        selection: item.selection.clone(),
+                        status,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    fn cleanup_outcome_app(artifacts: Vec<Artifact>) -> AppController {
+        let mut app = AppController::new();
+        app.startup();
+        app.set_observed_at(T0);
+        app.set_mount_table(Some(test_mount_table()));
+        app.set_cleanup_executor(outcome_cleanup_executor);
+        add_artifacts_and_complete(&mut app, artifacts.clone());
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: Vec::new(),
+            },
+            T0,
+        );
+        app.interaction.tab = AppTab::Storage;
+        for artifact in artifacts {
+            app.interaction.selection_key = Some(artifact_key(&artifact.path));
+            app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        }
+        app
+    }
+
     fn cleanup_app(fixture: &CleanupFixture, ports: PortsOutcome) -> AppController {
         let mut app = AppController::new();
         app.startup();
@@ -2973,12 +3109,22 @@ mod tests {
 
         app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
         app.handle_input(AppInput::MoveRight, 0, 24, 80);
-        app.handle_input(AppInput::Enter, 0, 24, 80);
+        let actions = app.handle_input(AppInput::Enter, 0, 24, 80);
 
-        assert!(app.interaction.cleanup_review.is_none());
+        assert!(actions
+            .iter()
+            .any(|action| matches!(action, AppAction::StartDiskScan { .. })));
+        assert!(actions
+            .iter()
+            .any(|action| matches!(action, AppAction::StartPortsScan { .. })));
+        let review = app.interaction.cleanup_review.as_ref().unwrap();
+        assert!(review.execution.is_some());
         let execution = app.cleanup_execution().unwrap();
         assert_eq!(execution.moved_count(), 1);
         assert!(app.interaction.cleanup_selections.is_empty());
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert!(app.interaction.cleanup_review.is_none());
     }
 
     #[test]
@@ -3339,6 +3485,151 @@ mod tests {
         });
 
         assert_eq!(app.runtime.ports, before);
+    }
+
+    #[test]
+    fn cleanup_result_keeps_unknown_selected_for_fresh_confirmation_without_repeating_success() {
+        let moved = cleanup_fixture(ByteCount::Exact(100));
+        let unknown = cleanup_fixture(ByteCount::Exact(200));
+        let failed = cleanup_fixture(ByteCount::Exact(300));
+        let held = cleanup_fixture(ByteCount::Exact(400));
+        let mut app = cleanup_outcome_app(vec![
+            moved.artifact.clone(),
+            unknown.artifact.clone(),
+            failed.artifact.clone(),
+            held.artifact.clone(),
+        ]);
+        for selection in &mut app.interaction.cleanup_selections {
+            if selection.path == held.artifact.path {
+                selection.artifact_identity = None;
+            }
+        }
+        let before = UNKNOWN_OUTCOME_EXECUTIONS.load(std::sync::atomic::Ordering::SeqCst);
+
+        app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+        app.handle_input(AppInput::MoveRight, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        assert_eq!(
+            UNKNOWN_OUTCOME_EXECUTIONS.load(std::sync::atomic::Ordering::SeqCst),
+            before + 1
+        );
+        let lines = crate::ui::cleanup_review_text_lines(&app.snapshot(), 100).join("\n");
+        assert!(lines.contains("1 moved - 1 held - 1 failed - 1 unknown"));
+        assert!(lines.contains("MOVED"));
+        assert!(lines.contains("UNKNOWN"));
+        assert!(lines.contains("FAILED"));
+        assert!(lines.contains("HELD"));
+        assert_eq!(app.interaction.cleanup_selections.len(), 3);
+        assert!(app
+            .interaction
+            .cleanup_selections
+            .iter()
+            .any(|selection| selection.path == unknown.artifact.path));
+        assert!(app
+            .interaction
+            .cleanup_selections
+            .iter()
+            .all(|selection| selection.path != moved.artifact.path));
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        let ports_request = app.runtime.ports_request;
+        app.handle_ports_result(
+            ports_request,
+            PortsOutcome::Success {
+                listeners: Vec::new(),
+            },
+            T0,
+        );
+        app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+        let review = app.interaction.cleanup_review.as_ref().unwrap();
+        assert_eq!(review.report.items.len(), 3);
+        assert!(review
+            .report
+            .items
+            .iter()
+            .all(|item| item.selection.path != moved.artifact.path));
+
+        app.handle_input(AppInput::MoveRight, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert_eq!(
+            UNKNOWN_OUTCOME_EXECUTIONS.load(std::sync::atomic::Ordering::SeqCst),
+            before + 2
+        );
+    }
+
+    #[test]
+    fn cleanup_result_separates_moved_size_from_unchanged_free_space_and_updates_listeners() {
+        let fixture = cleanup_fixture(ByteCount::Exact(100));
+        let mut app = cleanup_outcome_app(vec![fixture.artifact.clone()]);
+        app.volume = Some(crate::volume::volume_usage_from_blocks(100, 50, 50, 1));
+
+        app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+        app.handle_input(AppInput::MoveRight, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert!(app.volume.is_none());
+
+        app.volume = Some(crate::volume::volume_usage_from_blocks(100, 50, 50, 1));
+        let request_id = app.runtime.ports_request;
+        let mut reappeared = listener(5876, None);
+        reappeared.key.pid = 4321;
+        reappeared.key.start_token = "restarted".to_string();
+        app.handle_ports_result(
+            request_id,
+            PortsOutcome::Success {
+                listeners: vec![reappeared],
+            },
+            T0,
+        );
+
+        let lines = crate::ui::cleanup_review_text_lines(&app.snapshot(), 100).join("\n");
+        assert!(lines.contains("Moved size: 100 B"));
+        assert!(lines.contains("Available space: 50 B → 50 B (+0 B)"));
+        assert!(lines.contains("Listeners: updated after cleanup"));
+        assert_eq!(
+            app.runtime.ports.value().map(|listeners| listeners.len()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn cleanup_execution_remeasures_the_volume_immediately_before_moving() {
+        let fixture = cleanup_fixture(ByteCount::Exact(100));
+        let mut app = cleanup_outcome_app(vec![fixture.artifact.clone()]);
+        app.set_volume_path(PathBuf::from("/"));
+        app.volume = Some(crate::volume::volume_usage_from_blocks(1, 1, 1, 1));
+
+        app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+        app.handle_input(AppInput::MoveRight, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        let before = app
+            .interaction
+            .cleanup_review
+            .as_ref()
+            .and_then(|review| review.volume_before_execution.as_ref())
+            .unwrap();
+        assert_ne!(before.total, ByteCount::Exact(1));
+    }
+
+    #[test]
+    fn cleanup_result_survives_remeasurement_failure() {
+        let fixture = cleanup_fixture(ByteCount::Exact(100));
+        let mut app = cleanup_outcome_app(vec![fixture.artifact.clone()]);
+
+        app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+        app.handle_input(AppInput::MoveRight, 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        let generation = app.runtime.disk_generation;
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation,
+            completion: DiskWorkerCompletion::Failure { issues: Vec::new() },
+        });
+
+        let lines = crate::ui::cleanup_review_text_lines(&app.snapshot(), 100).join("\n");
+        assert!(lines.contains("MOVED"));
+        assert!(lines
+            .contains("Available space: remeasurement unavailable; item results are unchanged"));
     }
 
     fn stoppable_listener() -> (std::net::TcpListener, Listener) {

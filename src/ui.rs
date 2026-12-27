@@ -16,7 +16,7 @@ use crate::{
         ports_list_capacity, sort_listeners, storage_list_capacity, AppTab, CleanupReviewFocus,
         OverviewSearchRow, ProcessStopReviewFocus, ProcessStopReviewPhase, RenderSnapshot,
     },
-    cleanup::{cleanup_candidate, CleanupDecision, CleanupHoldReason},
+    cleanup::{cleanup_candidate, CleanupDecision, CleanupExecutionStatus, CleanupHoldReason},
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
     },
@@ -481,6 +481,9 @@ pub fn cleanup_review_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec
     let Some(review) = snapshot.interaction.cleanup_review.as_ref() else {
         return Vec::new();
     };
+    if let Some(execution) = review.execution.as_ref() {
+        return cleanup_execution_text_lines(snapshot, review, execution, width);
+    }
     let report = &review.report;
     let movable_count = report.movable_count();
     let hold_count = report.items.len().saturating_sub(movable_count);
@@ -561,6 +564,152 @@ pub fn cleanup_review_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec
         .into_iter()
         .flat_map(|line| wrap_cells(&line, width))
         .collect()
+}
+
+fn cleanup_execution_text_lines(
+    snapshot: &RenderSnapshot,
+    review: &crate::app::CleanupReviewState,
+    execution: &crate::cleanup::CleanupExecutionReport,
+    width: usize,
+) -> Vec<String> {
+    let moved = execution
+        .items
+        .iter()
+        .filter(|item| matches!(item.status, CleanupExecutionStatus::Moved { .. }))
+        .count();
+    let held = execution
+        .items
+        .iter()
+        .filter(|item| matches!(item.status, CleanupExecutionStatus::Held(_)))
+        .count();
+    let failed = execution
+        .items
+        .iter()
+        .filter(|item| matches!(item.status, CleanupExecutionStatus::Failed { .. }))
+        .count();
+    let unknown = execution
+        .items
+        .iter()
+        .filter(|item| matches!(item.status, CleanupExecutionStatus::Unknown { .. }))
+        .count();
+    let moved_size = ByteCount::total(execution.items.iter().filter_map(|item| {
+        matches!(item.status, CleanupExecutionStatus::Moved { .. })
+            .then_some(item.selection.size_at_selection)
+    }));
+    let mut lines = vec![
+        "REVIEW / Move to Trash result".to_string(),
+        format!("{moved} moved - {held} held - {failed} failed - {unknown} unknown"),
+        format!("Moved size: {}", format_byte_count(moved_size)),
+        cleanup_available_space_line(snapshot, review),
+        cleanup_listener_remeasure_line(snapshot),
+        String::new(),
+    ];
+
+    for item in &execution.items {
+        let selected = &item.selection;
+        match &item.status {
+            CleanupExecutionStatus::Moved { destination } => {
+                lines.push(format!(
+                    "MOVED {}  {}",
+                    sanitize_path_bytes(&selected.path),
+                    format_byte_count(selected.size_at_selection)
+                ));
+                lines.push(format!("  Trash: {}", sanitize_path_bytes(destination)));
+            }
+            CleanupExecutionStatus::Held(reason) => {
+                lines.push(format!(
+                    "HELD {}  {}",
+                    sanitize_path_bytes(&selected.path),
+                    format_byte_count(selected.size_at_selection)
+                ));
+                lines.push(format!("  {}", cleanup_hold_reason(reason)));
+            }
+            CleanupExecutionStatus::Failed { reason } => {
+                lines.push(format!(
+                    "FAILED {}  {}",
+                    sanitize_path_bytes(&selected.path),
+                    format_byte_count(selected.size_at_selection)
+                ));
+                lines.push(format!("  {}", sanitize_text(reason)));
+            }
+            CleanupExecutionStatus::Unknown { reason } => {
+                lines.push(format!(
+                    "UNKNOWN {}  {}",
+                    sanitize_path_bytes(&selected.path),
+                    format_byte_count(selected.size_at_selection)
+                ));
+                lines.push(format!("  {}", sanitize_text(reason)));
+            }
+        }
+    }
+
+    lines.push(String::new());
+    lines.push("No item was moved more than once in this execution.".to_string());
+    lines.push(
+        "Held, failed, and unknown items remain selected only for a fresh confirmation."
+            .to_string(),
+    );
+    lines.push("Enter or Esc closes this result.".to_string());
+    lines
+        .into_iter()
+        .flat_map(|line| wrap_cells(&line, width))
+        .collect()
+}
+
+fn cleanup_available_space_line(
+    snapshot: &RenderSnapshot,
+    review: &crate::app::CleanupReviewState,
+) -> String {
+    let Some(after) = snapshot.volume.as_ref() else {
+        return if matches!(
+            snapshot.disk,
+            DiskScanStatus::InProgress | DiskScanStatus::NotStarted
+        ) {
+            "Available space: measuring after cleanup".to_string()
+        } else {
+            "Available space: remeasurement unavailable; item results are unchanged".to_string()
+        };
+    };
+    let Some(before) = review.volume_before_execution.as_ref() else {
+        return format!(
+            "Available space after cleanup: {}",
+            format_byte_count(after.available)
+        );
+    };
+    format!(
+        "Available space: {} → {} ({})",
+        format_byte_count(before.available),
+        format_byte_count(after.available),
+        byte_count_difference(before.available, after.available)
+    )
+}
+
+fn byte_count_difference(before: ByteCount, after: ByteCount) -> String {
+    match (before, after) {
+        (ByteCount::Exact(before), ByteCount::Exact(after)) if after >= before => {
+            format!("+{}", format_byte_count(ByteCount::Exact(after - before)))
+        }
+        (ByteCount::Exact(before), ByteCount::Exact(after)) => {
+            format!("-{}", format_byte_count(ByteCount::Exact(before - after)))
+        }
+        _ => "difference unknown".to_string(),
+    }
+}
+
+fn cleanup_listener_remeasure_line(snapshot: &RenderSnapshot) -> String {
+    match &snapshot.ports {
+        Observation::NotStarted | Observation::InProgress => {
+            "Listeners: measuring after cleanup".to_string()
+        }
+        Observation::Success { .. } => "Listeners: updated after cleanup".to_string(),
+        Observation::Partial { .. } => "Listeners: partially updated after cleanup".to_string(),
+        Observation::Stale { .. } => {
+            "Listeners: latest refresh failed; older data is shown".to_string()
+        }
+        Observation::Failure { .. } => {
+            "Listeners: remeasurement failed; item results are unchanged".to_string()
+        }
+    }
 }
 
 fn cleanup_impact(kind: crate::domain::ArtifactKind) -> &'static str {
