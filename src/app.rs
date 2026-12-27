@@ -1455,6 +1455,18 @@ impl AppController {
     }
 
     fn selected_port_listener(&self) -> Option<Listener> {
+        if let Some(detail_key) = self.interaction.detail_key.as_ref() {
+            return self
+                .runtime
+                .ports
+                .value()
+                .and_then(|listeners| {
+                    listeners
+                        .iter()
+                        .find(|listener| listener_key(listener) == *detail_key)
+                })
+                .cloned();
+        }
         let keys = self.current_port_keys();
         let selected = match self.interaction.selection_key.as_ref() {
             Some(key) if keys.contains(key) => Some(key.clone()),
@@ -3424,5 +3436,31 @@ mod tests {
 
         app.handle_input(AppInput::Enter, 0, 24, 80);
         assert!(app.interaction.process_stop_review.is_none());
+    }
+
+    #[test]
+    fn process_stop_uses_the_open_detail_instead_of_a_changed_search_selection() {
+        let detailed = stoppable_listener(49155);
+        let mut searched = stoppable_listener(49156);
+        searched.key.pid = detailed.key.pid;
+        searched.key.start_token = detailed.key.start_token.clone();
+        let mut app = process_stop_app(detailed.clone());
+        app.handle_ports_result(
+            1,
+            PortsOutcome::Success {
+                listeners: vec![detailed.clone(), searched.clone()],
+            },
+            T0,
+        );
+        app.interaction.detail_key = Some(listener_key(&detailed));
+        app.interaction.selection_key = Some(listener_key(&searched));
+
+        app.handle_input(AppInput::OpenProcessStopReview, 0, 24, 80);
+
+        let review = app.interaction.process_stop_review.as_ref().unwrap();
+        assert_eq!(
+            review.target.as_ref().map(|target| &target.endpoint),
+            Some(&detailed.key)
+        );
     }
 }
