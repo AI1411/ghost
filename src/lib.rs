@@ -9,6 +9,7 @@ pub mod lsof;
 pub mod macos_ports;
 pub mod measure;
 pub mod platform;
+pub mod project;
 pub mod scope;
 pub mod summary;
 pub mod tcp_table;
