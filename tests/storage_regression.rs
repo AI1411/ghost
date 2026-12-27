@@ -266,12 +266,13 @@ fn default_home_scan_detects_expected_categories_once() {
         CachePlatform::MacOs => fixture.home.join("Library/Caches/pip"),
         CachePlatform::Linux => fixture.home.join(".cache/pip"),
     };
-    let expected_paths = vec![
+    let mut expected_paths = vec![
         fixture.home.join(".npm/_cacache"),
         pip_cache,
         fixture.home.join("project-node/node_modules"),
         fixture.home.join("project-rust/target"),
     ];
+    expected_paths.sort_by_key(|path| path.as_os_str().as_encoded_bytes().to_vec());
 
     assert_eq!(artifact_paths(&artifacts), expected_paths);
     let paths = artifact_paths(&artifacts);
