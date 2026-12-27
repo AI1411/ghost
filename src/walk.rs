@@ -76,10 +76,22 @@ pub fn walk_root<T>(
     config: &WalkConfig,
     detect: impl Fn(&Path) -> Option<T>,
 ) -> WalkReport<T> {
+    walk_root_with_control(root, config, detect, |_| true)
+}
+
+pub fn walk_root_with_control<T>(
+    root: &ScanRoot,
+    config: &WalkConfig,
+    detect: impl Fn(&Path) -> Option<T>,
+    should_continue: impl Fn(&Path) -> bool,
+) -> WalkReport<T> {
     let mut report = WalkReport::empty();
     let mut pending = VecDeque::from([(root.path.clone(), true)]);
 
     while let Some((path, is_root)) = pending.pop_front() {
+        if !should_continue(&path) {
+            break;
+        }
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {

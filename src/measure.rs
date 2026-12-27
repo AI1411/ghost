@@ -57,6 +57,15 @@ pub fn measure_tree_with_registry(
     config: &MeasureConfig,
     hardlinks: &mut HardlinkRegistry,
 ) -> TreeMeasurement {
+    measure_tree_with_registry_and_control(root, config, hardlinks, |_| true)
+}
+
+pub fn measure_tree_with_registry_and_control(
+    root: &Path,
+    config: &MeasureConfig,
+    hardlinks: &mut HardlinkRegistry,
+    should_continue: impl Fn(&Path) -> bool,
+) -> TreeMeasurement {
     let mut known_bytes = 0u64;
     let mut size_known = true;
     let mut time_known = true;
@@ -67,6 +76,9 @@ pub fn measure_tree_with_registry(
     let mut pending = VecDeque::from([(root.to_path_buf(), true)]);
 
     while let Some((path, is_root)) = pending.pop_front() {
+        if !should_continue(&path) {
+            break;
+        }
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
