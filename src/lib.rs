@@ -5,6 +5,7 @@ pub mod detect;
 pub mod domain;
 pub mod linux_ports;
 pub mod lsof;
+pub mod macos_ports;
 pub mod measure;
 pub mod platform;
 pub mod scope;

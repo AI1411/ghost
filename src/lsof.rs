@@ -290,7 +290,7 @@ fn parse_endpoint(
         .parse::<u16>()
         .map_err(|_| format!("invalid port '{port_text}'"))?;
 
-    let (address_part, scope) = match address_text.split_once('%') {
+    let (address_part, mut scope) = match address_text.split_once('%') {
         Some((address, scope)) if !scope.is_empty() => (address, Some(scope.to_string())),
         Some((address, _)) => (address, None),
         None => (address_text, None),
@@ -311,6 +311,21 @@ fn parse_endpoint(
                 return Err(format!("address family mismatch for '{address_part}'"));
             }
         }
+    };
+    let address = match address {
+        IpAddr::V6(ipv6) => {
+            let mut segments = ipv6.segments();
+            if segments[0] & 0xffc0 == 0xfe80 && segments[1] != 0 {
+                if scope.is_none() {
+                    scope = Some(segments[1].to_string());
+                }
+                segments[1] = 0;
+                IpAddr::V6(Ipv6Addr::from(segments))
+            } else {
+                address
+            }
+        }
+        IpAddr::V4(_) => address,
     };
     Ok((address, scope, port))
 }
@@ -399,6 +414,22 @@ mod tests {
         let report = parse_lsof_nul(&input);
 
         assert!(!report.working_directories.contains_key(&100));
+    }
+
+    #[test]
+    fn embedded_linklocal_scope_is_split_from_address() {
+        let mut input = process(100, "server", 501);
+        input.extend_from_slice(b"f3\0tIPv6\0n[fe80:1::1]:45680\0\n");
+
+        let report = parse_lsof_nul(&input);
+
+        assert!(report.issues.is_empty());
+        assert_eq!(report.listeners.len(), 1);
+        assert_eq!(
+            report.listeners[0].address,
+            "fe80::1".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(report.listeners[0].scope.as_deref(), Some("1"));
     }
 
     #[test]
