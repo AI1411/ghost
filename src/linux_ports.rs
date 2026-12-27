@@ -85,6 +85,7 @@ pub fn scan_linux_listeners(
         }
     }
     listeners.sort_by(|left, right| left.key.cmp(&right.key));
+    listeners.dedup_by(|left, right| left.key == right.key);
 
     LinuxPortsReport { listeners, issues }
 }
@@ -529,6 +530,19 @@ mod tests {
             .issues
             .iter()
             .any(|issue| issue.operation == "match socket inode"));
+    }
+
+    #[test]
+    fn reuseport_sockets_with_same_endpoint_are_reported_once_per_process() {
+        let temp = TempDir::new().unwrap();
+        let proc_root = temp.path().join("proc");
+        fs::create_dir_all(&proc_root).unwrap();
+        write_process(&proc_root, 123, 1000, "server", 0, 200, &[44, 45], None);
+        let tcp = [tcp_line(44), tcp_line(45)].join("\n");
+
+        let report = scan_linux_listeners(&proc_root, &tcp, "", 1000, 1_000, 100);
+
+        assert_eq!(report.listeners.len(), 1);
     }
 
     #[test]
