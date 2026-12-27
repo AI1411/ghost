@@ -275,6 +275,7 @@ fn map_input(
         KeyCode::Char('/') => AppInput::StartSearch,
         KeyCode::Char('f') => AppInput::ToggleFilterMode,
         KeyCode::Char('s') => AppInput::CycleSort,
+        KeyCode::Char(' ') => AppInput::ToggleCleanupSelection,
         KeyCode::Char('i') => AppInput::ShowDiagnostics,
         KeyCode::Char('?') => AppInput::ShowHelp,
         KeyCode::Char('1') => AppInput::OpenTab(crate::app::AppTab::Overview),
@@ -453,6 +454,30 @@ mod tests {
                 false
             ),
             AppInput::StartSearch
+        );
+    }
+
+    #[test]
+    fn space_toggles_cleanup_selection_outside_search_editing() {
+        assert_eq!(
+            map_input(
+                KeyCode::Char(' '),
+                KeyModifiers::empty(),
+                false,
+                false,
+                false
+            ),
+            AppInput::ToggleCleanupSelection
+        );
+        assert_eq!(
+            map_input(
+                KeyCode::Char(' '),
+                KeyModifiers::empty(),
+                true,
+                false,
+                false
+            ),
+            AppInput::SearchChar(' ')
         );
     }
 

@@ -16,6 +16,7 @@ use crate::{
         ports_list_capacity, sort_listeners, storage_list_capacity, AppTab, OverviewSearchRow,
         RenderSnapshot,
     },
+    cleanup::cleanup_candidate,
     display::{
         sanitize_path_bytes, sanitize_text, truncate_cells, truncate_cells_middle, wrap_cells,
     },
@@ -348,6 +349,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  / search; typing q or digits while editing enters text".to_string(),
         "  f edit Storage kind/state filters".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
+        "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
         "  p jump from an artifact to its related listeners".to_string(),
         "  i show scan scope, failures, times, and recovery guidance".to_string(),
         "  ? show this help".to_string(),
@@ -615,23 +617,25 @@ fn storage_text_lines(snapshot: &RenderSnapshot, width: usize, height: usize) ->
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
     let build_lines = |capacity: usize| {
         let mut lines = vec![format!(
-            "STORAGE - {filter} - {} items, {}",
+            "STORAGE - {filter} - {} items, {} - {} selected",
             filtered.len(),
-            format_byte_count(filtered_total)
+            format_byte_count(filtered_total),
+            snapshot.interaction.cleanup_selections.len()
         )];
-        lines.extend(
-            filtered
-                .iter()
-                .skip(scroll)
-                .take(capacity)
-                .map(|item| artifact_line(item, width, selected_key.as_deref())),
-        );
+        lines.extend(filtered.iter().skip(scroll).take(capacity).map(|item| {
+            artifact_line(
+                item,
+                width,
+                selected_key.as_deref(),
+                cleanup_selection_mark(item, snapshot),
+            )
+        }));
         let remaining = filtered.len().saturating_sub(scroll + capacity);
         if remaining > 0 {
             lines.push(format!("... {remaining} more (PageDown)"));
         }
         lines.push(format!(
-            "sort: {} - f filter - s sort",
+            "sort: {} - f filter - s sort - Space select",
             match snapshot.interaction.storage_sort {
                 crate::app::StorageSort::SizeDescending => "size desc",
                 crate::app::StorageSort::Oldest => "oldest",
@@ -832,10 +836,29 @@ fn selected_summary_lines(item: &crate::app::ArtifactPresentation, width: usize)
     lines
 }
 
+fn cleanup_selection_mark(
+    item: &crate::app::ArtifactPresentation,
+    snapshot: &RenderSnapshot,
+) -> &'static str {
+    if snapshot
+        .interaction
+        .cleanup_selections
+        .iter()
+        .any(|selection| selection.path == item.artifact.path)
+    {
+        "[x]"
+    } else if cleanup_candidate(&item.artifact) {
+        "[ ]"
+    } else {
+        "[-]"
+    }
+}
+
 fn artifact_line(
     item: &crate::app::ArtifactPresentation,
     width: usize,
     selected_key: Option<&str>,
+    cleanup_mark: &str,
 ) -> String {
     let labels = judgment_labels(item).join(" ");
     let size = match item.artifact.size {
@@ -844,7 +867,7 @@ fn artifact_line(
     };
     let path = truncate_cells_middle(
         &sanitize_path_bytes(&item.artifact.path),
-        width.saturating_sub(42).max(8),
+        width.saturating_sub(46).max(8),
     );
     let key = artifact_key(&item.artifact.path);
     let marker = if selected_key == Some(key.as_str()) {
@@ -853,16 +876,20 @@ fn artifact_line(
         " "
     };
     if width < 80 {
-        return truncate_cells(&format!("{marker} {path} {size:>10}"), width);
+        return truncate_cells(&format!("{marker} {cleanup_mark} {path} {size:>10}"), width);
     }
     if width < 104 {
         let labels = truncate_cells(&labels, 24);
-        return truncate_cells(&format!("{marker} {path} {size:>10} {labels}"), width);
+        return truncate_cells(
+            &format!("{marker} {cleanup_mark} {path} {size:>10} {labels}"),
+            width,
+        );
     }
     truncate_cells(
         &format!(
-            "{} {} {:>10} {:>7} {}",
+            "{} {} {} {:>10} {:>7} {}",
             marker,
+            cleanup_mark,
             path,
             size,
             artifact_age(item),
@@ -1301,11 +1328,40 @@ mod tests {
     }
 
     #[test]
+    fn storage_marks_cleanup_selection_and_ineligible_caches() {
+        use crate::cleanup::capture_selection;
+        use crate::domain::{ArtifactKind, DetectionReason};
+        use std::path::PathBuf;
+
+        let app = japanese_artifact_app();
+        let mut snapshot = app.snapshot();
+        snapshot.interaction.tab = AppTab::Storage;
+        let item = snapshot.artifacts[0].clone();
+        assert_eq!(cleanup_selection_mark(&item, &snapshot), "[ ]");
+        assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("0 selected"));
+
+        snapshot
+            .interaction
+            .cleanup_selections
+            .push(capture_selection(&item.artifact, SystemTime::UNIX_EPOCH));
+        assert_eq!(cleanup_selection_mark(&item, &snapshot), "[x]");
+        assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("1 selected"));
+        assert!(artifact_line(&item, 80, None, "[x]").contains("[x]"));
+
+        snapshot.interaction.cleanup_selections.clear();
+        let mut cache = item.clone();
+        cache.artifact.path = PathBuf::from("/cache/npm");
+        cache.artifact.kind = ArtifactKind::ToolCache;
+        cache.artifact.detection_reason = DetectionReason::KnownToolCache;
+        assert_eq!(cleanup_selection_mark(&cache, &snapshot), "[-]");
+    }
+
+    #[test]
     fn narrow_storage_uses_simple_rows_but_keeps_text_state_in_summary() {
         let item = presentation(true, 3000);
-        let wide = artifact_line(&item, 104, None);
-        let medium = artifact_line(&item, 80, None);
-        let narrow = artifact_line(&item, 60, None);
+        let wide = artifact_line(&item, 104, None, "[ ]");
+        let medium = artifact_line(&item, 80, None, "[ ]");
+        let narrow = artifact_line(&item, 60, None, "[ ]");
 
         assert!(wide.contains("LIVE"));
         assert!(medium.contains("LIVE"));
@@ -1406,6 +1462,7 @@ mod tests {
                 detail_scroll: 0,
                 port_key_filter: None,
                 ports_return: Vec::new(),
+                cleanup_selections: Vec::new(),
             },
             disk: DiskScanStatus::NotStarted,
             disk_target_count: 0,
@@ -1518,7 +1575,7 @@ mod tests {
 
     #[test]
     fn simultaneous_judgments_put_live_first() {
-        let line = artifact_line(&presentation(true, 3000), 100, None);
+        let line = artifact_line(&presentation(true, 3000), 100, None, "[ ]");
 
         assert!(line.find("LIVE").unwrap() < line.find("OLD").unwrap());
         assert!(line.find("OLD").unwrap() < line.find("LARGE").unwrap());

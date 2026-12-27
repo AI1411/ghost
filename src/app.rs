@@ -1,6 +1,7 @@
 use std::{path::Path, time::SystemTime};
 
 use crate::{
+    cleanup::{capture_selection, cleanup_candidate, CleanupSelection},
     correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
     display::sanitize_path_bytes,
@@ -24,6 +25,7 @@ pub enum AppInput {
     StartSearch,
     ToggleFilterMode,
     CycleSort,
+    ToggleCleanupSelection,
     ShowDiagnostics,
     ShowHelp,
     Resize,
@@ -107,6 +109,7 @@ pub struct InteractionState {
     pub detail_scroll: usize,
     pub port_key_filter: Option<Vec<String>>,
     pub ports_return: Vec<PortsReturnState>,
+    pub cleanup_selections: Vec<CleanupSelection>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,6 +365,35 @@ impl AppController {
                     }
                 }
                 Vec::new()
+            }
+            AppInput::ToggleCleanupSelection => {
+                if self.interaction.tab != AppTab::Storage
+                    || self.interaction.filter_modal
+                    || self.interaction.detail_key.is_some()
+                    || self.is_overlay_open()
+                {
+                    return Vec::new();
+                }
+                let Some(artifact) = self.selected_storage_artifact() else {
+                    return Vec::new();
+                };
+                if !cleanup_candidate(&artifact) {
+                    return Vec::new();
+                }
+                if let Some(index) = self
+                    .interaction
+                    .cleanup_selections
+                    .iter()
+                    .position(|selection| selection.path == artifact.path)
+                {
+                    self.interaction.cleanup_selections.remove(index);
+                } else {
+                    let selected_at = self.observed_at_override.unwrap_or_else(SystemTime::now);
+                    self.interaction
+                        .cleanup_selections
+                        .push(capture_selection(&artifact, selected_at));
+                }
+                vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::ShowDiagnostics => {
                 self.interaction.diagnostics_open = !self.interaction.diagnostics_open;
@@ -1073,6 +1105,18 @@ impl AppController {
             keys.push(listener_key(missing));
         }
         keys
+    }
+
+    fn selected_storage_artifact(&self) -> Option<Artifact> {
+        let keys = self.current_storage_keys();
+        let selected = match self.interaction.selection_key.as_ref() {
+            Some(key) if keys.contains(key) => Some(key.clone()),
+            Some(_) => None,
+            None => keys.first().cloned(),
+        }?;
+        current_artifacts(&self.runtime, &self.artifacts_in_generation)
+            .into_iter()
+            .find(|artifact| artifact_key(&artifact.path) == selected)
     }
 
     fn current_storage_keys(&self) -> Vec<String> {
@@ -2320,6 +2364,81 @@ mod tests {
             app.current_storage_keys(),
             vec![artifact_key(&old_build.path)]
         );
+    }
+
+    #[test]
+    fn cleanup_selection_defaults_empty_toggles_by_path_and_keeps_basis() {
+        let mut app = AppController::new();
+        app.startup();
+        app.set_observed_at(T0);
+        let dependency = artifact(
+            "/repo/app/node_modules",
+            Some("/repo/app"),
+            ByteCount::Exact(100),
+            0,
+        );
+        let mut cache = artifact("/repo/cache", None, ByteCount::Exact(200), 0);
+        cache.kind = ArtifactKind::ToolCache;
+        cache.detection_reason = DetectionReason::KnownToolCache;
+        add_artifacts_and_complete(&mut app, vec![dependency.clone(), cache]);
+        app.interaction.tab = AppTab::Storage;
+
+        assert!(app.interaction.cleanup_selections.is_empty());
+        // The larger cache is the initial row and must not be selectable.
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        assert!(app.interaction.cleanup_selections.is_empty());
+
+        app.handle_input(AppInput::MoveDown, 0, 24, 80);
+        assert_eq!(
+            app.interaction.selection_key,
+            Some(artifact_key(&dependency.path))
+        );
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        assert_eq!(app.interaction.cleanup_selections.len(), 1);
+        let selection = &app.interaction.cleanup_selections[0];
+        assert_eq!(selection.path, dependency.path);
+        assert_eq!(
+            selection.parent,
+            dependency.path.parent().map(Path::to_path_buf)
+        );
+        assert_eq!(selection.kind, ArtifactKind::Dependencies);
+        assert_eq!(
+            selection.detection_reason,
+            DetectionReason::NodeModulesWithPackageJson
+        );
+        assert_eq!(selection.project_boundary, dependency.project_boundary);
+        assert_eq!(selection.size_at_selection, dependency.size);
+        assert_eq!(selection.selected_at, T0);
+
+        app.interaction.storage_kind_filters = vec![ArtifactKind::BuildOutput];
+        app.handle_input(AppInput::CycleSort, 0, 24, 80);
+        assert_eq!(app.interaction.cleanup_selections.len(), 1);
+        assert_eq!(app.interaction.cleanup_selections[0].path, dependency.path);
+
+        app.interaction.storage_kind_filters.clear();
+        app.interaction.selection_key = Some(artifact_key(&dependency.path));
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        assert!(app.interaction.cleanup_selections.is_empty());
+    }
+
+    #[test]
+    fn cleanup_selection_rejects_project_source_and_cache_rows() {
+        let mut app = AppController::new();
+        app.startup();
+        let project = artifact("/repo/project", None, ByteCount::Exact(100), 0);
+        let source = artifact("/repo/project/src", None, ByteCount::Exact(100), 0);
+        let mut cache = artifact("/repo/cache", None, ByteCount::Exact(50), 0);
+        cache.kind = ArtifactKind::ToolCache;
+        cache.detection_reason = DetectionReason::KnownToolCache;
+        add_artifacts_and_complete(&mut app, vec![project.clone(), source.clone(), cache]);
+        app.interaction.tab = AppTab::Storage;
+
+        for artifact in [project, source] {
+            app.interaction.selection_key = Some(artifact_key(&artifact.path));
+            app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        }
+
+        assert!(app.interaction.cleanup_selections.is_empty());
     }
 
     #[test]
