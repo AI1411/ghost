@@ -553,18 +553,28 @@ impl AppController {
                     self.interaction.detail_scroll = 0;
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
-                if let Some(return_state) = self.interaction.ports_return.pop() {
-                    self.interaction.tab = return_state.tab;
-                    self.interaction.search = return_state.search;
-                    self.interaction.selected_category = return_state.selected_category;
-                    self.interaction.storage_kind_filter = return_state.storage_kind_filter;
-                    self.interaction.selection_key = return_state.selection_key;
-                    self.interaction.scroll = return_state.scroll;
-                    self.interaction.detail_key = return_state.detail_key;
-                    self.interaction.detail_scroll = return_state.detail_scroll;
-                    self.interaction.port_key_filter = None;
-                    self.missing_listener = None;
-                    return vec![AppAction::Render(Box::new(self.snapshot()))];
+                let should_restore =
+                    self.interaction
+                        .ports_return
+                        .last()
+                        .is_some_and(|return_state| {
+                            self.interaction.search.is_empty()
+                                || self.interaction.search == return_state.search
+                        });
+                if should_restore {
+                    if let Some(return_state) = self.interaction.ports_return.pop() {
+                        self.interaction.tab = return_state.tab;
+                        self.interaction.search = return_state.search;
+                        self.interaction.selected_category = return_state.selected_category;
+                        self.interaction.storage_kind_filter = return_state.storage_kind_filter;
+                        self.interaction.selection_key = return_state.selection_key;
+                        self.interaction.scroll = return_state.scroll;
+                        self.interaction.detail_key = return_state.detail_key;
+                        self.interaction.detail_scroll = return_state.detail_scroll;
+                        self.interaction.port_key_filter = None;
+                        self.missing_listener = None;
+                        return vec![AppAction::Render(Box::new(self.snapshot()))];
+                    }
                 }
                 if !self.interaction.search.is_empty() {
                     self.interaction.search.clear();
@@ -1748,6 +1758,50 @@ mod tests {
         assert_eq!(app.interaction.search, "5173");
         assert_eq!(app.interaction.selection_key, Some(artifact_row));
         assert_eq!(app.interaction.scroll, 1);
+    }
+
+    #[test]
+    fn nested_related_port_navigation_returns_through_each_parent_state() {
+        let mut app = app_with_searchable_artifact_and_port();
+        app.interaction.search = "5173".to_string();
+        let rows = overview_search_rows(&app.snapshot());
+        let artifact_row = rows[0].key().to_string();
+        app.interaction.selection_key = Some(artifact_row.clone());
+
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
+        assert!(app.interaction.detail_key.is_some());
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert!(app.interaction.detail_key.is_none());
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+
+        assert_eq!(app.interaction.tab, AppTab::Overview);
+        assert_eq!(app.interaction.search, "5173");
+        assert_eq!(app.interaction.selection_key, Some(artifact_row));
+    }
+
+    #[test]
+    fn escape_clears_search_made_inside_related_ports_before_returning() {
+        let related = listener(3000, Some("/repo/app"));
+        let mut app = app_with_related_artifact(vec![related]);
+        app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+
+        app.handle_input(AppInput::StartSearch, 0, 24, 80);
+        app.handle_input(AppInput::SearchChar('3'), 0, 24, 80);
+        app.handle_input(AppInput::Enter, 0, 24, 80);
+        assert_eq!(app.interaction.search, "3");
+
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Ports);
+        assert_eq!(app.interaction.search, "");
+
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.tab, AppTab::Storage);
     }
 
     #[test]
