@@ -314,6 +314,11 @@ impl AppController {
         {
             return self.handle_cleanup_review_input(input, viewport_height, viewport_width);
         }
+        if (self.interaction.diagnostics_open || self.interaction.help_open)
+            && input == AppInput::Enter
+        {
+            return Vec::new();
+        }
         match input {
             AppInput::Quit => {
                 self.quitting = true;
@@ -1771,6 +1776,20 @@ mod tests {
         assert!(actions.contains(&AppAction::CancelDiskScan { generation: 1 }));
         assert!(actions.contains(&AppAction::CancelPortsScan { request_id: 1 }));
         assert_eq!(actions.last(), Some(&AppAction::Stop));
+    }
+
+    #[test]
+    fn enter_while_help_is_open_does_not_change_the_underlying_tab() {
+        let mut app = AppController::new();
+        app.startup();
+        assert_eq!(app.interaction.tab, AppTab::Overview);
+        app.handle_input(AppInput::ShowHelp, 0, 24, 80);
+
+        let actions = app.handle_input(AppInput::Enter, 0, 24, 80);
+
+        assert!(actions.is_empty());
+        assert_eq!(app.interaction.tab, AppTab::Overview);
+        assert!(app.interaction.help_open);
     }
 
     #[test]
