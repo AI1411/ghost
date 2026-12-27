@@ -144,7 +144,7 @@ def run_case(base: Path, project: Path, mode: str) -> dict:
     output = bytearray()
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     screen = TerminalScreen()
-    seen = {"storage": False, "ports": False, "artifact": False}
+    seen = {"storage": False, "ports": False, "artifact": False, "detail": False, "diagnostics": False}
     key = b"q" if mode == "normal" else b"\x03"
     sequence = [
         (0.35, b"2"),
@@ -184,6 +184,8 @@ def run_case(base: Path, project: Path, mode: str) -> dict:
                 seen["artifact"] = seen["artifact"] or (
                     "audit-project" in current and "node_modules" in current
                 )
+                seen["detail"] = seen["detail"] or "STORAGE DETAIL" in current
+                seen["diagnostics"] = seen["diagnostics"] or "DIAGNOSTICS" in current
             except OSError:
                 break
         if process.poll() is not None and next_index >= len(sequence) and now > 2:
@@ -207,6 +209,8 @@ def run_case(base: Path, project: Path, mode: str) -> dict:
         "ports_screen": seen["ports"],
         "storage_screen": seen["storage"],
         "artifact_visible": seen["artifact"],
+        "storage_detail": seen["detail"],
+        "diagnostics_screen": seen["diagnostics"],
         "network": network or {"ok": False, "error": "ghost child was not found"},
     }
 
@@ -245,6 +249,8 @@ def main() -> int:
                 and case["exit_status"] == 0
                 and case["storage_screen"]
                 and case["artifact_visible"]
+                and case["storage_detail"]
+                and case["diagnostics_screen"]
                 and case["ports_screen"]
                 and case["network"]["ok"]
                 for case in cases
