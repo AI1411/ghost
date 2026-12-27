@@ -31,6 +31,12 @@ impl std::ops::Add for ByteCount {
     }
 }
 
+impl Default for ByteCount {
+    fn default() -> Self {
+        Self::ZERO
+    }
+}
+
 impl ByteCount {
     pub const ZERO: Self = Self::Exact(0);
 

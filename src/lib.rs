@@ -11,6 +11,7 @@ pub mod macos_ports;
 pub mod measure;
 pub mod platform;
 pub mod project;
+pub mod runtime;
 pub mod scope;
 pub mod signals;
 pub mod summary;
