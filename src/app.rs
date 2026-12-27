@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::{path::Path, time::SystemTime};
 
 use crate::{
     correlation::build_correlation_index,
@@ -55,6 +55,7 @@ pub struct InteractionState {
     pub search: String,
     pub selected_category: Option<ArtifactKind>,
     pub storage_kind_filter: Option<ArtifactKind>,
+    pub selection_key: Option<String>,
     pub scroll: usize,
 }
 
@@ -65,6 +66,7 @@ pub struct ArtifactPresentation {
     pub signals: ArtifactSignals,
     pub size_partial: bool,
     pub time_partial: bool,
+    pub related_listeners: Vec<Listener>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +158,7 @@ impl AppController {
                 self.interaction.tab = self.interaction.tab.next();
                 self.interaction.selected_category = None;
                 self.interaction.storage_kind_filter = None;
+                self.interaction.selection_key = None;
                 self.interaction.scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
@@ -181,6 +184,29 @@ impl AppController {
                         current.saturating_sub(1)
                     };
                     self.interaction.selected_category = Some(overview.categories[next].kind);
+                } else if self.interaction.tab == AppTab::Storage {
+                    let keys = self.current_storage_keys();
+                    if keys.is_empty() {
+                        return Vec::new();
+                    }
+                    let current = self
+                        .interaction
+                        .selection_key
+                        .as_ref()
+                        .and_then(|key| keys.iter().position(|visible| visible == key))
+                        .or(Some(0));
+                    let next = match (input, current) {
+                        (AppInput::MoveDown, Some(index)) => (index + 1).min(keys.len() - 1),
+                        (AppInput::MoveUp, Some(index)) => index.saturating_sub(1),
+                        _ => unreachable!(),
+                    };
+                    self.interaction.selection_key = Some(keys[next].clone());
+                    let visible_rows = storage_list_capacity(viewport_height);
+                    if next < self.interaction.scroll {
+                        self.interaction.scroll = next;
+                    } else if next >= self.interaction.scroll + visible_rows {
+                        self.interaction.scroll = next + 1 - visible_rows;
+                    }
                 } else {
                     let max_scroll = self.current_list_len().saturating_sub(1);
                     self.interaction.scroll = if input == AppInput::MoveDown {
@@ -195,13 +221,42 @@ impl AppController {
                 if self.interaction.tab == AppTab::Overview {
                     return Vec::new();
                 }
-                let max_scroll = self.current_list_len().saturating_sub(1);
-                let page = list_capacity(viewport_height);
-                self.interaction.scroll = if input == AppInput::PageDown {
-                    (self.interaction.scroll + page).min(max_scroll)
+                let page = if self.interaction.tab == AppTab::Storage {
+                    storage_list_capacity(viewport_height)
                 } else {
-                    self.interaction.scroll.saturating_sub(page)
+                    list_capacity(viewport_height)
                 };
+                if self.interaction.tab == AppTab::Storage {
+                    let keys = self.current_storage_keys();
+                    if keys.is_empty() {
+                        return Vec::new();
+                    }
+                    let current = self
+                        .interaction
+                        .selection_key
+                        .as_ref()
+                        .and_then(|key| keys.iter().position(|visible| visible == key))
+                        .unwrap_or_else(|| self.interaction.scroll.min(keys.len() - 1));
+                    let next = if input == AppInput::PageDown {
+                        (current + page).min(keys.len() - 1)
+                    } else {
+                        current.saturating_sub(page)
+                    };
+                    self.interaction.selection_key = Some(keys[next].clone());
+                    let visible_rows = storage_list_capacity(viewport_height);
+                    if next < self.interaction.scroll {
+                        self.interaction.scroll = next;
+                    } else if next >= self.interaction.scroll + visible_rows {
+                        self.interaction.scroll = next + 1 - visible_rows;
+                    }
+                } else {
+                    let max_scroll = self.current_list_len().saturating_sub(1);
+                    self.interaction.scroll = if input == AppInput::PageDown {
+                        (self.interaction.scroll + page).min(max_scroll)
+                    } else {
+                        self.interaction.scroll.saturating_sub(page)
+                    };
+                }
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::Enter => {
@@ -211,6 +266,7 @@ impl AppController {
                 let selected = self.snapshot().overview.selected_category;
                 self.interaction.tab = AppTab::Storage;
                 self.interaction.storage_kind_filter = Some(selected);
+                self.interaction.selection_key = None;
                 self.interaction.scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
@@ -310,6 +366,20 @@ impl AppController {
         Vec::new()
     }
 
+    fn current_storage_keys(&self) -> Vec<String> {
+        let mut artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+        sort_artifacts(&mut artifacts);
+        artifacts
+            .iter()
+            .filter(|artifact| {
+                self.interaction
+                    .storage_kind_filter
+                    .is_none_or(|kind| artifact.kind == kind)
+            })
+            .map(|artifact| artifact_key(&artifact.path))
+            .collect()
+    }
+
     fn current_list_len(&self) -> usize {
         match self.interaction.tab {
             AppTab::Overview => 3,
@@ -357,10 +427,16 @@ impl AppController {
             _ => &[],
         };
         let correlation = build_correlation_index(&artifacts, current_listeners);
-        let artifacts = artifacts
+        let mut presentations: Vec<_> = artifacts
             .into_iter()
             .map(|artifact| {
                 let live = correlation.is_live(&artifact.path);
+                let related_keys = correlation.listeners_for_artifact(&artifact.path);
+                let related_listeners = current_listeners
+                    .iter()
+                    .filter(|listener| related_keys.iter().any(|key| **key == listener.key))
+                    .cloned()
+                    .collect();
                 let signals = evaluate_artifact_signals(&artifact, observed_at);
                 let size_partial = !matches!(artifact.size, ByteCount::Exact(_));
                 let time_partial = artifact.latest_modified.completeness == Completeness::Partial;
@@ -370,9 +446,25 @@ impl AppController {
                     signals,
                     size_partial,
                     time_partial,
+                    related_listeners,
                 }
             })
             .collect();
+        presentations.sort_by(|left, right| {
+            right
+                .artifact
+                .size
+                .lower_bound()
+                .cmp(&left.artifact.size.lower_bound())
+                .then_with(|| {
+                    left.artifact
+                        .path
+                        .as_os_str()
+                        .as_encoded_bytes()
+                        .cmp(right.artifact.path.as_os_str().as_encoded_bytes())
+                })
+        });
+        let artifacts = presentations;
 
         RenderSnapshot {
             interaction: self.interaction.clone(),
@@ -402,8 +494,35 @@ fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<
     }
 }
 
+pub fn artifact_key(path: &Path) -> String {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn sort_artifacts(artifacts: &mut [Artifact]) {
+    artifacts.sort_by(|left, right| {
+        right
+            .size
+            .lower_bound()
+            .cmp(&left.size.lower_bound())
+            .then_with(|| {
+                left.path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .cmp(right.path.as_os_str().as_encoded_bytes())
+            })
+    });
+}
+
 pub fn list_capacity(viewport_height: usize) -> usize {
     viewport_height.saturating_sub(7).max(1)
+}
+
+pub fn storage_list_capacity(viewport_height: usize) -> usize {
+    viewport_height.saturating_sub(12).max(1)
 }
 
 fn effect_action(effect: RuntimeEffect) -> Option<AppAction> {
@@ -647,13 +766,49 @@ mod tests {
             });
         }
         app.handle_input(AppInput::PageDown, 0, 15);
-        assert_eq!(app.interaction.scroll, 8);
+        assert_eq!(app.interaction.scroll, 1);
         app.handle_input(AppInput::PageDown, 0, 15);
-        assert_eq!(app.interaction.scroll, 16);
+        assert_eq!(app.interaction.scroll, 4);
         app.handle_input(AppInput::PageDown, 0, 15);
-        assert_eq!(app.interaction.scroll, 24);
-        app.handle_input(AppInput::MoveUp, 0, 15);
-        assert_eq!(app.interaction.scroll, 23);
+        assert_eq!(app.interaction.scroll, 7);
+    }
+
+    #[test]
+    fn storage_selection_follows_the_visible_filtered_rows() {
+        let mut app = AppController::new();
+        app.startup();
+        let mut first = artifact("/repo/app/target-a", None, ByteCount::Exact(300), 0);
+        first.kind = ArtifactKind::BuildOutput;
+        let mut second = artifact("/repo/app/target-b", None, ByteCount::Exact(200), 0);
+        second.kind = ArtifactKind::BuildOutput;
+        let dependency = artifact("/repo/app/node_modules", None, ByteCount::Exact(100), 0);
+        for artifact in [first, second, dependency] {
+            app.handle_disk_event(DiskWorkerEvent::Artifact {
+                generation: 1,
+                artifact,
+            });
+        }
+        app.handle_input(AppInput::Enter, 0, 24);
+        assert_eq!(
+            app.interaction.storage_kind_filter,
+            Some(ArtifactKind::BuildOutput)
+        );
+
+        app.handle_input(AppInput::MoveUp, 0, 24);
+        assert_eq!(
+            app.interaction.selection_key,
+            Some(artifact_key(std::path::Path::new("/repo/app/target-a")))
+        );
+        app.handle_input(AppInput::MoveDown, 0, 24);
+        assert_eq!(
+            app.interaction.selection_key,
+            Some(artifact_key(std::path::Path::new("/repo/app/target-b")))
+        );
+        app.handle_input(AppInput::MoveDown, 0, 24);
+        assert_eq!(
+            app.interaction.selection_key,
+            Some(artifact_key(std::path::Path::new("/repo/app/target-b")))
+        );
     }
 
     #[test]
