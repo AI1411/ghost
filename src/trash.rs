@@ -94,13 +94,11 @@ fn ancestor_is_safe(path: &Path, user: u32) -> bool {
     if !metadata.is_dir() {
         return false;
     }
-    if metadata.uid() == user {
-        return metadata.mode() & 0o022 == 0;
+    let trusted_owner = metadata.uid() == user || metadata.uid() == 0;
+    if metadata.mode() & 0o022 != 0 {
+        return trusted_owner && metadata.mode() & 0o1000 != 0;
     }
-    if metadata.uid() == 0 {
-        return metadata.mode() & 0o022 == 0 || metadata.mode() & 0o1000 != 0;
-    }
-    false
+    trusted_owner
 }
 
 fn supported_local_mount(path: &Path, mount_table: Option<&MountTable>) -> bool {
@@ -643,6 +641,13 @@ mod tests {
             assert!(contents.contains("[Trash Info]\nPath=/"));
             assert!(contents.contains("DeletionDate="));
         }
+    }
+
+    #[test]
+    fn sticky_shared_roots_are_safe_ancestors() {
+        let user = unsafe { libc::geteuid() };
+
+        assert!(ancestor_is_safe(Path::new("/tmp"), user));
     }
 
     #[test]
