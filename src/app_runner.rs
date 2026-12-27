@@ -255,6 +255,7 @@ fn map_input(
             KeyCode::Char('q') => AppInput::Quit,
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => AppInput::Quit,
             KeyCode::Char('c') => AppInput::OpenCleanupReview,
+            KeyCode::Enter => AppInput::Enter,
             KeyCode::Esc => AppInput::Escape,
             KeyCode::Char('r') => AppInput::Rescan,
             KeyCode::Char('i') => AppInput::ShowDiagnostics,
@@ -540,6 +541,10 @@ mod tests {
         assert_eq!(
             map_input(KeyCode::Right, KeyModifiers::empty(), false, false, false),
             AppInput::MoveRight
+        );
+        assert_eq!(
+            map_input(KeyCode::Enter, KeyModifiers::empty(), false, false, true),
+            AppInput::Enter
         );
     }
 }
