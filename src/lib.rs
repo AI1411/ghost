@@ -13,6 +13,7 @@ pub mod listeners;
 pub mod lsof;
 pub mod macos_ports;
 pub mod measure;
+pub mod navigation;
 pub mod platform;
 pub mod ports_poll;
 pub mod ports_scan;

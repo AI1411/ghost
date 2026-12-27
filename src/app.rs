@@ -27,6 +27,12 @@ pub enum AppTab {
     Ports,
 }
 
+impl Default for AppTab {
+    fn default() -> Self {
+        Self::Overview
+    }
+}
+
 impl AppTab {
     fn next(self) -> Self {
         match self {
@@ -41,12 +47,6 @@ impl AppTab {
 pub struct InteractionState {
     pub tab: AppTab,
     pub search: String,
-}
-
-impl Default for AppTab {
-    fn default() -> Self {
-        Self::Overview
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
