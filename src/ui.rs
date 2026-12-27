@@ -813,7 +813,7 @@ mod tests {
                 detail_key: None,
                 detail_scroll: 0,
                 port_key_filter: None,
-                ports_return: None,
+                ports_return: Vec::new(),
             },
             disk: DiskScanStatus::NotStarted,
             disk_target_count: 0,

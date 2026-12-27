@@ -68,7 +68,7 @@ pub struct InteractionState {
     pub detail_key: Option<String>,
     pub detail_scroll: usize,
     pub port_key_filter: Option<Vec<String>>,
-    pub ports_return: Option<PortsReturnState>,
+    pub ports_return: Vec<PortsReturnState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,7 +236,7 @@ impl AppController {
                 self.interaction.detail_key = None;
                 self.interaction.detail_scroll = 0;
                 self.interaction.port_key_filter = None;
-                self.interaction.ports_return = None;
+                self.interaction.ports_return.clear();
                 self.missing_listener = None;
                 if self.interaction.tab == AppTab::Ports {
                     self.interaction.selection_key = self.current_port_keys().first().cloned();
@@ -254,7 +254,7 @@ impl AppController {
                 {
                     let related = self.current_related_port_keys();
                     if !related.is_empty() {
-                        self.interaction.ports_return = Some(PortsReturnState {
+                        self.interaction.ports_return.push(PortsReturnState {
                             tab: self.interaction.tab,
                             search: self.interaction.search.clone(),
                             selected_category: self.interaction.selected_category,
@@ -474,7 +474,7 @@ impl AppController {
                         let Some(selected) = selected else {
                             return Vec::new();
                         };
-                        self.interaction.ports_return = Some(PortsReturnState {
+                        self.interaction.ports_return.push(PortsReturnState {
                             tab: self.interaction.tab,
                             search: self.interaction.search.clone(),
                             selected_category: self.interaction.selected_category,
@@ -553,7 +553,7 @@ impl AppController {
                     self.interaction.detail_scroll = 0;
                     return vec![AppAction::Render(Box::new(self.snapshot()))];
                 }
-                if let Some(return_state) = self.interaction.ports_return.take() {
+                if let Some(return_state) = self.interaction.ports_return.pop() {
                     self.interaction.tab = return_state.tab;
                     self.interaction.search = return_state.search;
                     self.interaction.selected_category = return_state.selected_category;
