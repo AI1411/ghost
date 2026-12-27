@@ -17,7 +17,7 @@ trap cleanup EXIT INT TERM
 attach_volume() {
     image=$1
     shift
-    hdiutil attach -nobrowse "$@" "$image" | awk '/\/Volumes\// {print $NF; exit}'
+    hdiutil attach -nobrowse "$@" "$image" | sed -n 's|.*\(/Volumes/.*\)$|\1|p' | head -n 1
 }
 
 # Different mount: the API uses the volume-local .Trashes/<uid> instead of copying to home.
