@@ -329,7 +329,7 @@ fn platform_move_to_trash(path: &Path) -> Result<PathBuf, TrashMoveError> {
 fn linux_move_to_trash(path: &Path) -> Result<PathBuf, TrashMoveError> {
     use std::io;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 
     let Some(data_home) = linux_xdg_data_home() else {
         return Err(TrashMoveError::Unsupported(
@@ -345,9 +345,13 @@ fn linux_move_to_trash(path: &Path) -> Result<PathBuf, TrashMoveError> {
     let trash = data_home.join("Trash");
     let files = trash.join("files");
     let info = trash.join("info");
-    std::fs::create_dir_all(&data_home).map_err(|error| {
-        TrashMoveError::Unsupported(format!("XDG data home is unavailable: {error}"))
-    })?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o755)
+        .create(&data_home)
+        .map_err(|error| {
+            TrashMoveError::Unsupported(format!("XDG data home is unavailable: {error}"))
+        })?;
     let protected = linux_trash_has_private_boundary(&trash, user);
     for component in [&trash, &files, &info] {
         linux_prepare_trash_directory(component, user, protected)?;
