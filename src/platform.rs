@@ -1,5 +1,7 @@
 use std::{
+    ffi::OsStr,
     io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 
@@ -11,7 +13,7 @@ pub struct MountEntry {
     pub device: Option<DeviceId>,
     pub root: PathBuf,
     pub mount_point: PathBuf,
-    pub source: String,
+    pub source: Vec<u8>,
     pub fs_type: String,
     pub bind: bool,
 }
@@ -62,45 +64,58 @@ fn path_key(path: &Path) -> Vec<u8> {
     path.as_os_str().as_encoded_bytes().to_vec()
 }
 
-fn decode_mount_field(value: &str) -> String {
-    let mut output = String::new();
-    let mut chars = value.chars();
+fn decode_mount_field(value: &[u8]) -> Vec<u8> {
+    let mut output = Vec::new();
+    let mut index = 0;
 
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            output.push(ch);
-            continue;
+    while index < value.len() {
+        if value[index] == b'\\'
+            && index + 3 < value.len()
+            && value[index + 1..index + 4]
+                .iter()
+                .all(|byte| byte.is_ascii_digit())
+            && value[index + 1..index + 4].iter().all(|byte| *byte < b'8')
+        {
+            let byte = (value[index + 1] - b'0') * 64
+                + (value[index + 2] - b'0') * 8
+                + (value[index + 3] - b'0');
+            output.push(byte);
+            index += 4;
+        } else {
+            output.push(value[index]);
+            index += 1;
         }
-
-        let digits: String = chars.by_ref().take(3).collect();
-        if digits.len() == 3 && digits.chars().all(|digit| digit.is_digit(8)) {
-            if let Ok(byte) = u8::from_str_radix(&digits, 8) {
-                output.push(char::from(byte));
-                continue;
-            }
-        }
-        output.push('\\');
-        output.push_str(&digits);
     }
 
     output
 }
 
-fn linux_device_id(value: &str) -> Option<DeviceId> {
+fn path_from_bytes(value: &[u8]) -> PathBuf {
+    PathBuf::from(OsStr::from_bytes(value))
+}
+
+fn linux_device_id(value: &[u8]) -> Option<DeviceId> {
+    let value = std::str::from_utf8(value).ok()?;
     let (major, minor) = value.split_once(':')?;
     let major = major.parse().ok()?;
     let minor = minor.parse().ok()?;
     Some(DeviceId(libc::makedev(major, minor) as u64))
 }
 
-pub fn parse_linux_mountinfo(input: &str) -> MountTableReport {
+pub fn parse_linux_mountinfo(input: impl AsRef<[u8]>) -> MountTableReport {
     let mut entries = Vec::new();
     let mut errors = Vec::new();
 
-    for (index, line) in input.lines().enumerate() {
+    for (index, line) in input.as_ref().split(|byte| *byte == b'\n').enumerate() {
+        if line.is_empty() {
+            continue;
+        }
         let line_number = index + 1;
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let Some(separator) = fields.iter().position(|field| *field == "-") else {
+        let fields: Vec<&[u8]> = line
+            .split(|byte| byte.is_ascii_whitespace())
+            .filter(|field| !field.is_empty())
+            .collect();
+        let Some(separator) = fields.iter().position(|field| *field == b"-") else {
             errors.push(format!("mountinfo line {line_number}: missing separator"));
             continue;
         };
@@ -109,15 +124,15 @@ pub fn parse_linux_mountinfo(input: &str) -> MountTableReport {
             continue;
         }
 
-        let root = PathBuf::from(decode_mount_field(fields[3]));
-        let mount_point = PathBuf::from(decode_mount_field(fields[4]));
+        let root = path_from_bytes(&decode_mount_field(fields[3]));
+        let mount_point = path_from_bytes(&decode_mount_field(fields[4]));
         entries.push(MountEntry {
             device: linux_device_id(fields[2]),
             bind: root != Path::new("/"),
             root,
             mount_point,
             source: decode_mount_field(fields[separator + 2]),
-            fs_type: fields[separator + 1].to_string(),
+            fs_type: String::from_utf8_lossy(fields[separator + 1]).into_owned(),
         });
     }
 
@@ -153,7 +168,7 @@ pub fn parse_macos_mount_output(input: &str) -> MountTableReport {
             device: None,
             root: PathBuf::from("/"),
             mount_point: PathBuf::from(mount_point),
-            source: source.to_string(),
+            source: source.as_bytes().to_vec(),
             fs_type,
             bind: false,
         });
@@ -167,7 +182,7 @@ pub fn parse_macos_mount_output(input: &str) -> MountTableReport {
 
 #[cfg(target_os = "linux")]
 pub fn system_mount_table() -> io::Result<MountTableReport> {
-    Ok(parse_linux_mountinfo(&std::fs::read_to_string(
+    Ok(parse_linux_mountinfo(std::fs::read(
         "/proc/self/mountinfo",
     )?))
 }
@@ -251,6 +266,30 @@ pub fn inspect_link_free(path: &Path) -> LinkInspection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_mountinfo_preserves_non_utf8_and_fullwidth_space_bytes() {
+        let mut input = Vec::new();
+        input.extend_from_slice(b"36 35 8:1 / / rw,relatime - ext4 /dev/sda1 rw\n");
+        input.extend_from_slice(
+            b"40 36 8:2 / /mnt/fullwidth\xe3\x80\x80name rw - ext4 /dev/sdb1 rw\n",
+        );
+        input.extend_from_slice(b"41 36 8:3 / /mnt/raw");
+        input.push(0xff);
+        input.extend_from_slice(b" rw - ext4 /dev/sdc1 rw\n");
+
+        let report = parse_linux_mountinfo(input);
+
+        assert!(report.errors.is_empty());
+        assert_eq!(
+            report.table.entries()[1].mount_point.as_os_str(),
+            OsStr::from_bytes(b"/mnt/fullwidth\xe3\x80\x80name")
+        );
+        assert_eq!(
+            report.table.entries()[2].mount_point.as_os_str(),
+            OsStr::from_bytes(b"/mnt/raw\xff")
+        );
+    }
 
     #[test]
     fn linux_mountinfo_detects_bind_and_regular_child_mounts() {
