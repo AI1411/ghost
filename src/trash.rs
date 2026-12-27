@@ -655,6 +655,7 @@ mod tests {
         let _lock = ENV_LOCK.lock().unwrap();
         let temp = tempfile::TempDir::new().unwrap();
         let root = temp.path().canonicalize().unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         let xdg = root.join("xdg");
         for directory in [
             xdg.join("Trash"),
