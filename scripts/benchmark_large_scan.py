@@ -312,9 +312,10 @@ def run_trial(scan_root: Path, trial: int) -> dict:
             os.write(master, b"q")
         except OSError:
             pass
-        try:
-            process.wait(timeout=1)
-        except subprocess.TimeoutExpired:
+        deadline = quit_sent_at + 1
+        while process.poll() is None and time.monotonic() < deadline:
+            pump(0.005)
+        if process.poll() is None:
             process.kill()
             process.wait()
         quit_ms = (time.monotonic() - quit_sent_at) * 1000
