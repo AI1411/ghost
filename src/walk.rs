@@ -88,15 +88,20 @@ pub fn walk_root<T>(
             }
         };
 
-        if !is_root {
-            if metadata.file_type().is_symlink() {
-                report.excluded.push(ExcludedPath {
-                    path,
-                    reason: ExclusionReason::Symlink,
-                });
-                continue;
-            }
-            if let Some(reason) = permanent_exclusion(&path, config) {
+        if metadata.file_type().is_symlink() {
+            report.excluded.push(ExcludedPath {
+                path,
+                reason: ExclusionReason::Symlink,
+            });
+            continue;
+        }
+        if let Some(reason) = permanent_exclusion(&path, config) {
+            if !is_root
+                || matches!(
+                    reason,
+                    ExclusionReason::ManagedData | ExclusionReason::Trash
+                )
+            {
                 report.excluded.push(ExcludedPath { path, reason });
                 continue;
             }
@@ -299,6 +304,33 @@ mod tests {
         let report = walk_root(&scan_root(&hidden), &WalkConfig::default(), detector);
 
         assert_eq!(report.detections, [artifact]);
+    }
+
+    #[test]
+    fn explicit_managed_data_and_trash_roots_are_still_excluded() {
+        let (_temp, root) = canonical_tempdir();
+        let git = root.join("project/.git");
+        let trash = root.join(".Trash");
+        std::fs::create_dir_all(git.join("node_modules")).expect("managed artifact");
+        std::fs::create_dir_all(trash.join("node_modules")).expect("trash artifact");
+        let config = WalkConfig {
+            trash_paths: vec![trash.clone()],
+            ..WalkConfig::default()
+        };
+
+        let git_report = walk_root(&scan_root(&git), &config, detector);
+        let trash_report = walk_root(&scan_root(&trash), &config, detector);
+
+        assert!(git_report.detections.is_empty());
+        assert_eq!(
+            reason_for(&git_report, &git),
+            Some(ExclusionReason::ManagedData)
+        );
+        assert!(trash_report.detections.is_empty());
+        assert_eq!(
+            reason_for(&trash_report, &trash),
+            Some(ExclusionReason::Trash)
+        );
     }
 
     #[test]
