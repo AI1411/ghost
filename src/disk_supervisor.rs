@@ -103,10 +103,9 @@ mod tests {
         }
         let events = supervisor.reap_finished(&plan);
 
-        assert!(events.iter().any(|event| matches!(
-            event,
-            DiskWorkerEvent::Completed { generation: 7, .. }
-        )));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, DiskWorkerEvent::Completed { generation: 7, .. })));
         assert!(supervisor.active_worker().is_none());
     }
 }
