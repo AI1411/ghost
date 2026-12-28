@@ -51,7 +51,10 @@ pub struct RenderSnapshot {
     pub cleanup_review_stale: bool,
 }
 
-pub(super) fn current_artifacts(runtime: &RuntimeState, in_generation: &[Artifact]) -> Vec<Artifact> {
+pub(super) fn current_artifacts(
+    runtime: &RuntimeState,
+    in_generation: &[Artifact],
+) -> Vec<Artifact> {
     match &runtime.disk.status {
         crate::runtime::DiskScanStatus::Success { artifacts, .. }
         | crate::runtime::DiskScanStatus::Partial { artifacts, .. } => artifacts.clone(),

@@ -169,4 +169,47 @@ impl AppController {
         }
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }
+    pub(super) fn handle_toggle_cleanup_selection(&mut self) -> Vec<AppAction> {
+        if self.interaction.tab != AppTab::Storage
+            || self.interaction.filter_modal
+            || self.interaction.detail_key.is_some()
+            || self.is_overlay_open()
+        {
+            return Vec::new();
+        }
+        let Some(artifact) = self.selected_storage_artifact() else {
+            return Vec::new();
+        };
+        if !cleanup_candidate(&artifact) {
+            return Vec::new();
+        }
+        if let Some(index) = self
+            .interaction
+            .cleanup_selections
+            .iter()
+            .position(|selection| selection.path == artifact.path)
+        {
+            self.interaction.cleanup_selections.remove(index);
+        } else {
+            let selected_at = self.observed_at_override.unwrap_or_else(SystemTime::now);
+            self.interaction
+                .cleanup_selections
+                .push(capture_selection(&artifact, selected_at));
+        }
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
+    pub(super) fn open_cleanup_review(&mut self) -> Vec<AppAction> {
+        if self.interaction.cleanup_selections.is_empty() || self.is_overlay_open() {
+            return Vec::new();
+        }
+        self.interaction.cleanup_review = Some(CleanupReviewState {
+            report: self.verify_cleanup(),
+            focus: CleanupReviewFocus::Cancel,
+            execution: None,
+            volume_before_execution: None,
+        });
+        self.interaction.overlay_scroll = 0;
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
 }

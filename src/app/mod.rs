@@ -3,16 +3,17 @@ mod events;
 mod input;
 mod navigation;
 mod process_stop_flow;
-pub mod view_model;
+mod search_filter;
 #[cfg(test)]
 mod tests;
+pub mod view_model;
 
+use view_model::current_artifacts;
 pub use view_model::{
     artifact_key, artifact_matches_search, artifact_passes_filters, detail_capacity, list_capacity,
     listener_key, listener_matches_search, overview_search_rows, ports_list_capacity,
     sort_listeners, storage_list_capacity, ArtifactPresentation, OverviewSearchRow, RenderSnapshot,
 };
-use view_model::current_artifacts;
 
 use std::{
     path::{Path, PathBuf},
@@ -307,7 +308,6 @@ impl AppController {
         self.observed_at_override = Some(observed_at);
     }
 
-
     pub fn startup(&mut self) -> Vec<AppAction> {
         let effects = reduce(&mut self.runtime, RuntimeEvent::Start);
         self.ports_scheduler.scan_started(0);
@@ -315,24 +315,6 @@ impl AppController {
         actions.extend(effects.into_iter().filter_map(effect_action));
         actions
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     pub fn snapshot(&self) -> RenderSnapshot {
         let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
@@ -439,7 +421,6 @@ impl Default for AppController {
     }
 }
 
-
 fn effect_action(effect: RuntimeEffect) -> Option<AppAction> {
     match effect {
         RuntimeEffect::StartDiskScan { generation } => {
@@ -456,4 +437,3 @@ fn effect_action(effect: RuntimeEffect) -> Option<AppAction> {
         }
     }
 }
-

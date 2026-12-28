@@ -74,4 +74,29 @@ impl AppController {
         }
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }
+    pub(super) fn open_process_stop_review(&mut self) -> Vec<AppAction> {
+        if self.interaction.tab != AppTab::Ports || self.is_overlay_open() {
+            return Vec::new();
+        }
+        let selected_at = self.observed_at_override.unwrap_or_else(SystemTime::now);
+        let state = match self
+            .selected_port_listener()
+            .map(|listener| capture_stop_target(&listener, selected_at))
+        {
+            Some(Ok(target)) => ProcessStopReviewState {
+                target: Some(target),
+                focus: ProcessStopReviewFocus::Cancel,
+                phase: ProcessStopReviewPhase::Confirmation,
+            },
+            Some(Err(error)) => ProcessStopReviewState {
+                target: None,
+                focus: ProcessStopReviewFocus::Cancel,
+                phase: ProcessStopReviewPhase::Unavailable(error.message()),
+            },
+            None => return Vec::new(),
+        };
+        self.interaction.process_stop_review = Some(state);
+        self.interaction.overlay_scroll = 0;
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
 }
