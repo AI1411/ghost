@@ -111,6 +111,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                 events.push(event);
             }
         }
+        events.extend(disk_worker.reap_finished(&plan));
         if !events.is_empty() {
             let mut latest_render = None;
             for event in events {
@@ -141,7 +142,6 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
                 )?;
             }
         }
-        disk_worker.reap_finished(&plan);
 
         while let Ok((request_id, outcome, observed_at)) = ports_rx.try_recv() {
             ports.finished(request_id, &ports_tx);
@@ -342,17 +342,26 @@ impl DiskScanSupervisor {
         }
     }
 
-    fn reap_finished(&mut self, plan: &DiskWorkerPlan) {
-        if self
+    fn reap_finished(&mut self, plan: &DiskWorkerPlan) -> Vec<crate::disk_worker::DiskWorkerEvent> {
+        if !self
             .active
             .as_ref()
             .is_some_and(|(_, worker)| worker.is_finished())
         {
-            self.active = None;
-            if let Some(generation) = self.pending_start.take() {
-                self.spawn(generation, plan);
-            }
+            return Vec::new();
         }
+        let Some((_, worker)) = self.active.take() else {
+            return Vec::new();
+        };
+        let mut events = Vec::new();
+        while let Some(event) = worker.queue.try_pop() {
+            events.push(event);
+        }
+        worker.join();
+        if let Some(generation) = self.pending_start.take() {
+            self.spawn(generation, plan);
+        }
+        events
     }
 
     fn active_worker(&self) -> Option<&DiskWorkerHandle> {
@@ -558,5 +567,40 @@ mod tests {
             map_input(KeyCode::Enter, KeyModifiers::empty(), false, false, true),
             AppInput::Enter
         );
+    }
+
+    #[test]
+    fn reaping_a_finished_disk_worker_returns_its_completion_event() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().canonicalize().expect("canonical tempdir");
+        let plan = DiskWorkerPlan {
+            roots: vec![crate::scope::ScanRoot {
+                path: root.clone(),
+                explicit: true,
+            }],
+            home: root,
+            trash_paths: Vec::new(),
+            cache_platform: CachePlatform::current(),
+            mount_table: None,
+            initial_issues: Vec::new(),
+        };
+        let mut supervisor = DiskScanSupervisor::new();
+        supervisor.spawn(7, &plan);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !supervisor
+            .active_worker()
+            .is_some_and(DiskWorkerHandle::is_finished)
+        {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let events = supervisor.reap_finished(&plan);
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            crate::disk_worker::DiskWorkerEvent::Completed { generation: 7, .. }
+        )));
+        assert!(supervisor.active_worker().is_none());
     }
 }
