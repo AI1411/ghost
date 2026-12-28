@@ -354,22 +354,13 @@ mod tests {
     use std::{net::IpAddr, time::UNIX_EPOCH};
 
     fn listener(pid: u32, port: u16, token: &str, cwd: &std::path::Path) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid,
-                start_token: token.to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
-            owner_uid: Some(unsafe { libc::geteuid() }),
-            process_name: Some("test".to_string()),
-            working_directory: Measurement::complete(cwd.to_path_buf()),
-            project_boundary: None,
-            started_at: Measurement::complete(UNIX_EPOCH),
-            has_controlling_terminal: Some(false),
-        }
+        let mut listener = crate::test_support::listener(port, pid, token, None);
+        listener.owner_uid = Some(unsafe { libc::geteuid() });
+        listener.process_name = Some("test".to_string());
+        listener.working_directory = Measurement::complete(cwd.to_path_buf());
+        listener.started_at = Measurement::complete(UNIX_EPOCH);
+        listener.has_controlling_terminal = Some(false);
+        listener
     }
 
     #[test]

@@ -127,36 +127,16 @@ fn stale_or_failure(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        net::IpAddr,
-        time::{Duration, UNIX_EPOCH},
-    };
+    use std::time::{Duration, UNIX_EPOCH};
 
-    use crate::domain::{
-        AddressFamily, EndpointKey, IssueCause, IssueSource, IssueSubject, Measurement,
-    };
+    use crate::domain::{IssueCause, IssueSource, IssueSubject};
 
     use super::*;
 
     const T0: SystemTime = UNIX_EPOCH;
 
     fn listener(port: u16) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid: 1,
-                start_token: "start".to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
-            owner_uid: None,
-            process_name: None,
-            working_directory: Measurement::unknown(),
-            project_boundary: None,
-            started_at: Measurement::unknown(),
-            has_controlling_terminal: None,
-        }
+        crate::test_support::listener(port, 1, "start", None)
     }
 
     fn issue() -> IssueDetail {

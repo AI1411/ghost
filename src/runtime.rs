@@ -220,52 +220,28 @@ pub fn reduce(state: &mut RuntimeState, event: RuntimeEvent) -> Vec<RuntimeEffec
 #[cfg(test)]
 mod tests {
     use std::{
-        net::IpAddr,
         path::PathBuf,
         time::{Duration, UNIX_EPOCH},
     };
 
-    use crate::domain::{
-        AddressFamily, ArtifactKind, Completeness, DetectionReason, EndpointKey, IssueCause,
-        IssueSource, IssueSubject, Measurement,
-    };
+    use crate::domain::{ArtifactKind, IssueCause, IssueSource, IssueSubject};
 
     use super::*;
 
     const T0: SystemTime = UNIX_EPOCH;
 
     fn artifact(path: &str) -> Artifact {
-        Artifact {
-            path: PathBuf::from(path),
-            kind: ArtifactKind::Dependencies,
-            detection_reason: DetectionReason::NodeModulesWithPackageJson,
-            size: ByteCount::Exact(1),
-            latest_modified: Measurement {
-                value: Some(T0),
-                completeness: Completeness::Complete,
-            },
-            shared_files: false,
-            project_boundary: None,
-        }
+        crate::test_support::artifact(
+            path,
+            ArtifactKind::Dependencies,
+            ByteCount::Exact(1),
+            Some(T0),
+            None,
+        )
     }
 
     fn listener(port: u16) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid: 1,
-                start_token: "start".to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
-            owner_uid: None,
-            process_name: None,
-            working_directory: Measurement::unknown(),
-            project_boundary: None,
-            started_at: Measurement::unknown(),
-            has_controlling_terminal: None,
-        }
+        crate::test_support::listener(port, 1, "start", None)
     }
 
     fn issue(detail: &str) -> IssueDetail {

@@ -101,47 +101,28 @@ pub fn build_correlation_index_from_observation(
 
 #[cfg(test)]
 mod tests {
-    use std::{net::IpAddr, time::SystemTime};
+    use std::time::SystemTime;
 
-    use crate::domain::{
-        AddressFamily, ArtifactKind, ByteCount, Completeness, DetectionReason, EndpointKey,
-        Measurement,
-    };
+    use crate::domain::{ArtifactKind, ByteCount};
 
     use super::*;
 
     fn artifact(path: &str, boundary: Option<&str>) -> Artifact {
-        Artifact {
-            path: PathBuf::from(path),
-            kind: ArtifactKind::Dependencies,
-            detection_reason: DetectionReason::NodeModulesWithPackageJson,
-            size: ByteCount::Exact(10),
-            latest_modified: Measurement {
-                value: Some(SystemTime::UNIX_EPOCH),
-                completeness: Completeness::Complete,
-            },
-            shared_files: false,
-            project_boundary: boundary.map(PathBuf::from),
-        }
+        crate::test_support::artifact(
+            path,
+            ArtifactKind::Dependencies,
+            ByteCount::Exact(10),
+            Some(SystemTime::UNIX_EPOCH),
+            boundary,
+        )
     }
 
     fn listener(port: u16, boundary: Option<&str>, token: &str) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid: 100,
-                start_token: token.to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
-            owner_uid: Some(501),
-            process_name: Some("server".to_string()),
-            working_directory: Measurement::unknown(),
-            project_boundary: boundary.map(PathBuf::from),
-            started_at: Measurement::unknown(),
-            has_controlling_terminal: Some(true),
-        }
+        let mut listener = crate::test_support::listener(port, 100, token, boundary);
+        listener.owner_uid = Some(501);
+        listener.process_name = Some("server".to_string());
+        listener.has_controlling_terminal = Some(true);
+        listener
     }
 
     #[test]
