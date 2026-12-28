@@ -8,14 +8,18 @@ mod search_filter;
 mod tests;
 pub mod view_model;
 
-use view_model::current_artifacts;
 pub use view_model::{
     artifact_key, artifact_matches_search, artifact_passes_filters, detail_capacity, list_capacity,
     listener_key, listener_matches_search, overview_search_rows, ports_list_capacity,
     sort_listeners, storage_list_capacity, ArtifactPresentation, OverviewSearchRow, RenderSnapshot,
 };
+use view_model::{
+    build_presentation_cache_entry, current_artifacts, current_artifacts_ref,
+    observed_at_cache_seconds, PresentationCacheEntry,
+};
 
 use std::{
+    cell::RefCell,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -25,10 +29,9 @@ use crate::{
         capture_selection, cleanup_candidate, verify_cleanup_selections, CleanupExecutionReport,
         CleanupExecutionStatus, CleanupSelection, CleanupVerificationReport,
     },
-    correlation::build_correlation_index,
     disk_worker::DiskWorkerEvent,
-    domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
-    overview::{build_overview, OverviewMeasurement},
+    domain::{Artifact, ArtifactKind, Listener, Observation},
+    overview::OverviewMeasurement,
     platform::MountTable,
     port_detail::port_detail_lines,
     ports_poll::{PortsOutcome, PortsPollController},
@@ -37,7 +40,6 @@ use crate::{
     },
     runtime::{reduce, DiskCompletion, RuntimeEffect, RuntimeEvent, RuntimeState},
     scope::ScanRoot,
-    signals::evaluate_artifact_signals,
     storage_detail::storage_detail_lines,
     volume::{measure_volume, VolumeUsage},
 };
@@ -240,6 +242,7 @@ pub struct AppController {
     cleanup_executor: CleanupExecutor,
     process_stop_executor: ProcessStopExecutor,
     observed_at_override: Option<SystemTime>,
+    presentation_cache: RefCell<Option<PresentationCacheEntry>>,
     quitting: bool,
 }
 
@@ -259,6 +262,7 @@ impl AppController {
             cleanup_executor: default_cleanup_executor(),
             process_stop_executor: default_process_stop_executor(),
             observed_at_override: None,
+            presentation_cache: RefCell::new(None),
             quitting: false,
         }
     }
@@ -317,7 +321,7 @@ impl AppController {
     }
 
     pub fn snapshot(&self) -> RenderSnapshot {
-        let artifacts = current_artifacts(&self.runtime, &self.artifacts_in_generation);
+        let artifacts = current_artifacts_ref(&self.runtime, &self.artifacts_in_generation);
         let measurement = match self.runtime.disk.status {
             crate::runtime::DiskScanStatus::NotStarted => OverviewMeasurement::NotStarted,
             crate::runtime::DiskScanStatus::InProgress => OverviewMeasurement::Measuring,
@@ -326,78 +330,34 @@ impl AppController {
             crate::runtime::DiskScanStatus::Failure { .. } => OverviewMeasurement::Failure,
         };
         let observed_at = self.observed_at_override.unwrap_or_else(SystemTime::now);
-        let overview = build_overview(
-            &artifacts,
-            &self.runtime.ports,
-            measurement,
-            self.interaction.selected_category,
-            observed_at,
-        );
-        let current_listeners = match &self.runtime.ports {
-            Observation::Success { value, .. } | Observation::Partial { value, .. } => {
-                value.as_slice()
-            }
-            _ => &[],
-        };
-        let correlation = build_correlation_index(&artifacts, current_listeners);
-        let mut presentations: Vec<_> = artifacts
-            .into_iter()
-            .map(|artifact| {
-                let live = correlation.is_live(&artifact.path);
-                let related_keys = correlation.listeners_for_artifact(&artifact.path);
-                let related_listeners = current_listeners
-                    .iter()
-                    .filter(|listener| related_keys.iter().any(|key| **key == listener.key))
-                    .cloned()
-                    .collect();
-                let signals = evaluate_artifact_signals(&artifact, observed_at);
-                let size_partial = !matches!(artifact.size, ByteCount::Exact(_));
-                let time_partial = artifact.latest_modified.completeness == Completeness::Partial;
-                ArtifactPresentation {
-                    artifact,
-                    live,
-                    signals,
-                    size_partial,
-                    time_partial,
-                    related_listeners,
-                }
-            })
-            .collect();
-        if !matches!(
-            self.runtime.disk.status,
-            crate::runtime::DiskScanStatus::InProgress
-        ) {
-            presentations.sort_by(|left, right| {
-                let path_order = || {
-                    left.artifact
-                        .path
-                        .as_os_str()
-                        .as_encoded_bytes()
-                        .cmp(right.artifact.path.as_os_str().as_encoded_bytes())
-                };
-                match self.interaction.storage_sort {
-                    StorageSort::SizeDescending => right
-                        .artifact
-                        .size
-                        .lower_bound()
-                        .cmp(&left.artifact.size.lower_bound())
-                        .then_with(path_order),
-                    StorageSort::Oldest => match (
-                        left.artifact.latest_modified.value,
-                        right.artifact.latest_modified.value,
-                    ) {
-                        (Some(left_time), Some(right_time)) => {
-                            left_time.cmp(&right_time).then_with(path_order)
-                        }
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        (None, Some(_)) => std::cmp::Ordering::Greater,
-                        (None, None) => path_order(),
-                    },
-                    StorageSort::Path => path_order(),
-                }
+        let observed_at_seconds = observed_at_cache_seconds(observed_at);
+        let cache_hit = self
+            .presentation_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|entry| {
+                entry.matches(
+                    artifacts,
+                    &self.runtime.ports,
+                    measurement,
+                    self.interaction.selected_category,
+                    self.interaction.storage_sort,
+                    observed_at_seconds,
+                )
             });
+        if !cache_hit {
+            let entry = build_presentation_cache_entry(
+                artifacts,
+                &self.runtime.ports,
+                measurement,
+                self.interaction.selected_category,
+                self.interaction.storage_sort,
+                observed_at,
+            );
+            *self.presentation_cache.borrow_mut() = Some(entry);
         }
-        let artifacts = presentations;
+        let cache = self.presentation_cache.borrow();
+        let entry = cache.as_ref().expect("presentation cache initialized");
 
         RenderSnapshot {
             interaction: self.interaction.clone(),
@@ -407,8 +367,8 @@ impl AppController {
             ports: self.runtime.ports.clone(),
             missing_listener: self.missing_listener.clone(),
             volume: self.volume.clone(),
-            overview,
-            artifacts,
+            overview: entry.overview.clone(),
+            artifacts: entry.artifacts.clone(),
             scan_roots: self.scan_roots.clone(),
             cleanup_review_stale: self.cleanup_review_stale(),
         }

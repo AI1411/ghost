@@ -3,8 +3,8 @@ use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
 use crate::{
     disk_worker::DiskWorkerCompletion,
     domain::{
-        AddressFamily, ArtifactKind, DetectionReason, EndpointKey, IssueCause, IssueDetail,
-        IssueSource, IssueSubject, Measurement,
+        AddressFamily, ArtifactKind, ByteCount, DetectionReason, EndpointKey, IssueCause,
+        IssueDetail, IssueSource, IssueSubject, Measurement,
     },
     platform::test_mount_table,
     runtime::DiskScanStatus,

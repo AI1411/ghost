@@ -1,16 +1,20 @@
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use crate::{
+    correlation::build_correlation_index,
     display::sanitize_path_bytes,
-    domain::{Artifact, ArtifactKind, ByteCount, Listener, Observation},
-    overview::{category_name, OverviewModel},
+    domain::{Artifact, ArtifactKind, ByteCount, Completeness, Listener, Observation},
+    overview::{build_overview, category_name, OverviewMeasurement, OverviewModel},
     runtime::RuntimeState,
     scope::ScanRoot,
-    signals::ArtifactSignals,
+    signals::{evaluate_artifact_signals, ArtifactSignals},
     volume::VolumeUsage,
 };
 
-use super::{InteractionState, PortSort, StorageStateFilter};
+use super::{InteractionState, PortSort, StorageSort, StorageStateFilter};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactPresentation {
@@ -51,16 +55,156 @@ pub struct RenderSnapshot {
     pub cleanup_review_stale: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PresentationCacheKey {
+    artifacts: Vec<Artifact>,
+    ports: Observation<Vec<Listener>>,
+    measurement: OverviewMeasurement,
+    selected_category: Option<ArtifactKind>,
+    storage_sort: StorageSort,
+    observed_at_seconds: u64,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct PresentationCacheEntry {
+    key: PresentationCacheKey,
+    pub(super) overview: OverviewModel,
+    pub(super) artifacts: Vec<ArtifactPresentation>,
+}
+
+impl PresentationCacheEntry {
+    pub(super) fn matches(
+        &self,
+        artifacts: &[Artifact],
+        ports: &Observation<Vec<Listener>>,
+        measurement: OverviewMeasurement,
+        selected_category: Option<ArtifactKind>,
+        storage_sort: StorageSort,
+        observed_at_seconds: u64,
+    ) -> bool {
+        self.key.artifacts.as_slice() == artifacts
+            && self.key.ports == *ports
+            && self.key.measurement == measurement
+            && self.key.selected_category == selected_category
+            && self.key.storage_sort == storage_sort
+            && self.key.observed_at_seconds == observed_at_seconds
+    }
+}
+
+pub(super) fn observed_at_cache_seconds(observed_at: SystemTime) -> u64 {
+    observed_at
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+pub(super) fn build_presentation_cache_entry(
+    artifacts: &[Artifact],
+    ports: &Observation<Vec<Listener>>,
+    measurement: OverviewMeasurement,
+    selected_category: Option<ArtifactKind>,
+    storage_sort: StorageSort,
+    observed_at: SystemTime,
+) -> PresentationCacheEntry {
+    let key = PresentationCacheKey {
+        artifacts: artifacts.to_vec(),
+        ports: ports.clone(),
+        measurement,
+        selected_category,
+        storage_sort,
+        observed_at_seconds: observed_at_cache_seconds(observed_at),
+    };
+    let overview = build_overview(
+        artifacts,
+        ports,
+        measurement,
+        selected_category,
+        observed_at,
+    );
+    let current_listeners = match ports {
+        Observation::Success { value, .. } | Observation::Partial { value, .. } => value.as_slice(),
+        _ => &[],
+    };
+    let correlation = build_correlation_index(artifacts, current_listeners);
+    let mut presentations: Vec<_> = artifacts
+        .iter()
+        .cloned()
+        .map(|artifact| {
+            let live = correlation.is_live(&artifact.path);
+            let related_keys = correlation.listeners_for_artifact(&artifact.path);
+            let related_listeners = current_listeners
+                .iter()
+                .filter(|listener| related_keys.iter().any(|key| **key == listener.key))
+                .cloned()
+                .collect();
+            let signals = evaluate_artifact_signals(&artifact, observed_at);
+            let size_partial = !matches!(artifact.size, ByteCount::Exact(_));
+            let time_partial = artifact.latest_modified.completeness == Completeness::Partial;
+            ArtifactPresentation {
+                artifact,
+                live,
+                signals,
+                size_partial,
+                time_partial,
+                related_listeners,
+            }
+        })
+        .collect();
+    if measurement != OverviewMeasurement::Measuring {
+        presentations.sort_by(|left, right| {
+            let path_order = || {
+                left.artifact
+                    .path
+                    .as_os_str()
+                    .as_encoded_bytes()
+                    .cmp(right.artifact.path.as_os_str().as_encoded_bytes())
+            };
+            match storage_sort {
+                StorageSort::SizeDescending => right
+                    .artifact
+                    .size
+                    .lower_bound()
+                    .cmp(&left.artifact.size.lower_bound())
+                    .then_with(path_order),
+                StorageSort::Oldest => match (
+                    left.artifact.latest_modified.value,
+                    right.artifact.latest_modified.value,
+                ) {
+                    (Some(left_time), Some(right_time)) => {
+                        left_time.cmp(&right_time).then_with(path_order)
+                    }
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => path_order(),
+                },
+                StorageSort::Path => path_order(),
+            }
+        });
+    }
+    PresentationCacheEntry {
+        key,
+        overview,
+        artifacts: presentations,
+    }
+}
+
+pub(super) fn current_artifacts_ref<'a>(
+    runtime: &'a RuntimeState,
+    in_generation: &'a [Artifact],
+) -> &'a [Artifact] {
+    match &runtime.disk.status {
+        crate::runtime::DiskScanStatus::Success { artifacts, .. }
+        | crate::runtime::DiskScanStatus::Partial { artifacts, .. } => artifacts.as_slice(),
+        crate::runtime::DiskScanStatus::InProgress => in_generation,
+        _ => &[],
+    }
+}
+
 pub(super) fn current_artifacts(
     runtime: &RuntimeState,
     in_generation: &[Artifact],
 ) -> Vec<Artifact> {
-    match &runtime.disk.status {
-        crate::runtime::DiskScanStatus::Success { artifacts, .. }
-        | crate::runtime::DiskScanStatus::Partial { artifacts, .. } => artifacts.clone(),
-        crate::runtime::DiskScanStatus::InProgress => in_generation.to_vec(),
-        _ => Vec::new(),
-    }
+    current_artifacts_ref(runtime, in_generation).to_vec()
 }
 pub fn artifact_passes_filters(
     item: &ArtifactPresentation,
