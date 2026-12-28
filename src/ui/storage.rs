@@ -1,0 +1,322 @@
+use super::*;
+
+pub(super) fn storage_text_lines(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    if snapshot.interaction.detail_key.is_some() {
+        return storage_detail_view_lines(snapshot, width, height);
+    }
+    let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
+        "all".to_string()
+    } else {
+        snapshot
+            .interaction
+            .storage_kind_filters
+            .iter()
+            .map(|kind| category_name(*kind))
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let state_filter = if snapshot.interaction.storage_state_filters.is_empty() {
+        "all".to_string()
+    } else {
+        snapshot
+            .interaction
+            .storage_state_filters
+            .iter()
+            .map(|state| match state {
+                crate::app::StorageStateFilter::Live => "LIVE",
+                crate::app::StorageStateFilter::Old => "OLD",
+                crate::app::StorageStateFilter::Large => "LARGE",
+                crate::app::StorageStateFilter::Partial => "PARTIAL",
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let filter = format!("{kind_filter}/{state_filter}");
+    let filtered = snapshot
+        .artifacts
+        .iter()
+        .filter(|item| {
+            artifact_passes_filters(
+                item,
+                &snapshot.interaction.storage_kind_filters,
+                &snapshot.interaction.storage_state_filters,
+            ) && artifact_matches_search(item, snapshot.interaction.active_search())
+        })
+        .collect::<Vec<_>>();
+    let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
+    let scroll = snapshot
+        .interaction
+        .scroll
+        .min(filtered.len().saturating_sub(1));
+    let (selected_key, selection_missing) =
+        choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
+    let build_lines = |capacity: usize| {
+        let mut lines = vec![format!(
+            "STORAGE - {filter} - {} items, {} - {} selected",
+            filtered.len(),
+            format_byte_count(filtered_total),
+            snapshot.interaction.cleanup_selections.len()
+        )];
+        lines.extend(filtered.iter().skip(scroll).take(capacity).map(|item| {
+            artifact_line(
+                item,
+                width,
+                selected_key.as_deref(),
+                cleanup_selection_mark(item, snapshot),
+            )
+        }));
+        let remaining = filtered.len().saturating_sub(scroll + capacity);
+        if remaining > 0 {
+            lines.push(format!("... {remaining} more (PageDown)"));
+        }
+        lines.push(format!(
+            "sort: {} - f filter - s sort - Space select - c review",
+            match snapshot.interaction.storage_sort {
+                crate::app::StorageSort::SizeDescending => "size desc",
+                crate::app::StorageSort::Oldest => "oldest",
+                crate::app::StorageSort::Path => "path",
+            }
+        ));
+        if snapshot.interaction.filter_modal {
+            let mark_kind = |kind| {
+                if snapshot.interaction.storage_kind_filters.contains(&kind) {
+                    "[x]"
+                } else {
+                    "[ ]"
+                }
+            };
+            let mark_state = |state| {
+                if snapshot.interaction.storage_state_filters.contains(&state) {
+                    "[x]"
+                } else {
+                    "[ ]"
+                }
+            };
+            lines.push(format!(
+                "FILTER 1{} dep 2{} build 3{} cache | 4{} live 5{} old 6{} large 7{} partial | Enter close",
+                mark_kind(crate::domain::ArtifactKind::Dependencies),
+                mark_kind(crate::domain::ArtifactKind::BuildOutput),
+                mark_kind(crate::domain::ArtifactKind::ToolCache),
+                mark_state(crate::app::StorageStateFilter::Live),
+                mark_state(crate::app::StorageStateFilter::Old),
+                mark_state(crate::app::StorageStateFilter::Large),
+                mark_state(crate::app::StorageStateFilter::Partial),
+            ));
+        }
+        lines.push(String::new());
+        if selection_missing {
+            lines.push("SELECTED  no longer present".to_string());
+        } else if let Some(selected) = selected_key.as_ref().and_then(|key| {
+            filtered
+                .iter()
+                .find(|item| artifact_key(&item.artifact.path) == *key)
+        }) {
+            lines.extend(selected_summary_lines(selected, width));
+        } else {
+            lines.push("SELECTED  none".to_string());
+        }
+        lines
+    };
+
+    let available_rows = height.saturating_sub(4).max(1);
+    let max_capacity = storage_list_capacity(height).min(filtered.len()).max(1);
+    for capacity in (1..=max_capacity).rev() {
+        let lines = build_lines(capacity);
+        if lines.len() <= available_rows {
+            return lines;
+        }
+    }
+    build_lines(1)
+}
+
+fn storage_detail_view_lines(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    let key = snapshot.interaction.detail_key.as_ref();
+    let item = key.and_then(|key| {
+        snapshot
+            .artifacts
+            .iter()
+            .find(|item| artifact_key(&item.artifact.path) == *key)
+    });
+    let detail = item
+        .map(|item| storage_detail_lines(item, width))
+        .unwrap_or_else(|| {
+            vec![
+                "STORAGE DETAIL".to_string(),
+                "The selected artifact is no longer present.".to_string(),
+            ]
+        });
+    let capacity = detail_capacity(height);
+    let max_scroll = detail.len().saturating_sub(capacity);
+    let scroll = snapshot.interaction.detail_scroll.min(max_scroll);
+    let mut lines = detail
+        .iter()
+        .skip(scroll)
+        .take(capacity)
+        .cloned()
+        .collect::<Vec<_>>();
+    let remaining = detail.len().saturating_sub(scroll + capacity);
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more lines (Down) - Esc back"));
+    } else {
+        lines.push("Esc back".to_string());
+    }
+    lines
+}
+
+pub(super) fn choose_storage_selection(
+    filtered: &[&ArtifactPresentation],
+    requested: Option<&String>,
+) -> (Option<String>, bool) {
+    if let Some(requested) = requested {
+        let exists = filtered
+            .iter()
+            .any(|item| artifact_key(&item.artifact.path) == *requested);
+        return (Some(requested.clone()), !exists);
+    }
+    (
+        filtered
+            .first()
+            .map(|item| artifact_key(&item.artifact.path)),
+        false,
+    )
+}
+
+pub(super) fn selected_summary_lines(item: &ArtifactPresentation, width: usize) -> Vec<String> {
+    let path = sanitize_path_bytes(&item.artifact.path);
+    let labels = judgment_labels(item).join(" ");
+    let listeners = if item.related_listeners.is_empty() {
+        "none".to_string()
+    } else {
+        item.related_listeners
+            .iter()
+            .map(|listener| {
+                format!(
+                    ":{} {}(pid {})",
+                    listener.key.port,
+                    listener
+                        .process_name
+                        .as_deref()
+                        .map(sanitize_text)
+                        .unwrap_or_else(|| "?".to_string()),
+                    listener.key.pid
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut lines = vec!["SELECTED".to_string()];
+    lines.extend(wrap_cells(&path, width.max(1)));
+    lines.extend([format!(
+        "{} {} {} {}",
+        category_name(item.artifact.kind),
+        format_byte_count(item.artifact.size),
+        artifact_age(item),
+        labels
+    )]);
+    lines.extend(wrap_cells(
+        &format!("related listeners: {listeners}"),
+        width.max(1),
+    ));
+    lines
+}
+
+pub(super) fn cleanup_selection_mark(
+    item: &ArtifactPresentation,
+    snapshot: &RenderSnapshot,
+) -> &'static str {
+    if snapshot
+        .interaction
+        .cleanup_selections
+        .iter()
+        .any(|selection| selection.path == item.artifact.path)
+    {
+        "[x]"
+    } else if cleanup_candidate(&item.artifact) {
+        "[ ]"
+    } else {
+        "[-]"
+    }
+}
+
+pub(super) fn artifact_line(
+    item: &ArtifactPresentation,
+    width: usize,
+    selected_key: Option<&str>,
+    cleanup_mark: &str,
+) -> String {
+    let labels = judgment_labels(item).join(" ");
+    let size = match item.artifact.size {
+        ByteCount::Unknown => "?".to_string(),
+        count => format_byte_count(count),
+    };
+    let path = truncate_cells_middle(
+        &sanitize_path_bytes(&item.artifact.path),
+        width.saturating_sub(46).max(8),
+    );
+    let key = artifact_key(&item.artifact.path);
+    let marker = if selected_key == Some(key.as_str()) {
+        ">"
+    } else {
+        " "
+    };
+    if width < 80 {
+        return truncate_cells(&format!("{marker} {cleanup_mark} {path} {size:>10}"), width);
+    }
+    if width < 104 {
+        let labels = truncate_cells(&labels, 24);
+        return truncate_cells(
+            &format!("{marker} {cleanup_mark} {path} {size:>10} {labels}"),
+            width,
+        );
+    }
+    truncate_cells(
+        &format!(
+            "{} {} {} {:>10} {:>7} {}",
+            marker,
+            cleanup_mark,
+            path,
+            size,
+            artifact_age(item),
+            labels
+        ),
+        width,
+    )
+}
+
+fn judgment_labels(item: &ArtifactPresentation) -> Vec<&'static str> {
+    let mut labels = Vec::new();
+    if item.live {
+        labels.push("LIVE");
+    }
+    if item.signals.old.is_some() {
+        labels.push("OLD");
+    }
+    if item.signals.large.is_some() {
+        labels.push("LARGE");
+    }
+    if item.size_partial || item.time_partial {
+        labels.push("PARTIAL");
+    }
+    if item.artifact.shared_files {
+        labels.push("SHARED");
+    }
+    labels
+}
+
+fn artifact_age(item: &ArtifactPresentation) -> String {
+    let Some(modified) = item.artifact.latest_modified.value else {
+        return "?".to_string();
+    };
+    let Ok(duration) = SystemTime::now().duration_since(modified) else {
+        return "future".to_string();
+    };
+    format_elapsed(duration.as_secs())
+}
