@@ -102,28 +102,24 @@ pub fn evaluate_listener_signals(listener: &Listener, observed_at: SystemTime) -
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        net::IpAddr,
-        path::PathBuf,
-        time::{Duration, UNIX_EPOCH},
-    };
+    use std::time::{Duration, UNIX_EPOCH};
 
-    use crate::domain::{AddressFamily, ArtifactKind, DetectionReason, EndpointKey};
+    use crate::domain::ArtifactKind;
 
     use super::*;
 
     const NOW: SystemTime = UNIX_EPOCH;
 
     fn artifact(latest_modified: Measurement<SystemTime>, size: ByteCount) -> Artifact {
-        Artifact {
-            path: PathBuf::from("/repo/app/node_modules"),
-            kind: ArtifactKind::Dependencies,
-            detection_reason: DetectionReason::NodeModulesWithPackageJson,
+        let mut artifact = crate::test_support::artifact(
+            "/repo/app/node_modules",
+            ArtifactKind::Dependencies,
             size,
-            latest_modified,
-            shared_files: false,
-            project_boundary: None,
-        }
+            None,
+            None,
+        );
+        artifact.latest_modified = latest_modified;
+        artifact
     }
 
     fn complete_time_at(seconds_before_now: u64) -> Measurement<SystemTime> {
@@ -137,22 +133,10 @@ mod tests {
         started_at: Measurement<SystemTime>,
         has_controlling_terminal: Option<bool>,
     ) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid: 10,
-                start_token: "start".to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port: 8080,
-            },
-            owner_uid: None,
-            process_name: None,
-            working_directory: Measurement::unknown(),
-            project_boundary: None,
-            started_at,
-            has_controlling_terminal,
-        }
+        let mut listener = crate::test_support::listener(8080, 10, "start", None);
+        listener.started_at = started_at;
+        listener.has_controlling_terminal = has_controlling_terminal;
+        listener
     }
 
     #[test]

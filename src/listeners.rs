@@ -86,31 +86,21 @@ mod tests {
         time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
-    use crate::domain::{AddressFamily, EndpointKey};
+    use crate::domain::AddressFamily;
 
     use super::*;
 
     fn listener(pid: u32, start_token: &str, address: IpAddr, port: u16) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid,
-                start_token: start_token.to_string(),
-                address_family: if address.is_ipv4() {
-                    AddressFamily::Ipv4
-                } else {
-                    AddressFamily::Ipv6
-                },
-                address,
-                scope_id: None,
-                port,
-            },
-            owner_uid: Some(501),
-            process_name: Some("server".to_string()),
-            working_directory: Measurement::unknown(),
-            project_boundary: None,
-            started_at: Measurement::unknown(),
-            has_controlling_terminal: None,
-        }
+        let mut listener = crate::test_support::listener(port, pid, start_token, None);
+        listener.key.address_family = if address.is_ipv4() {
+            AddressFamily::Ipv4
+        } else {
+            AddressFamily::Ipv6
+        };
+        listener.key.address = address;
+        listener.owner_uid = Some(501);
+        listener.process_name = Some("server".to_string());
+        listener
     }
 
     #[test]

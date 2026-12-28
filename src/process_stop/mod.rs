@@ -8,6 +8,15 @@ use crate::{
     ports_scan::scan_ports_once,
 };
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::*;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::*;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessIdentity {
     Linux { start_ticks: u64 },
@@ -297,18 +306,6 @@ fn determine_post_state(target: &ProcessStopTarget, outcome: PortsOutcome) -> Pr
     }
 }
 
-#[cfg(target_os = "linux")]
-fn capture_linux_socket_inode(
-    pid: u32,
-    endpoint: &EndpointKey,
-) -> Result<Option<u64>, ProcessStopCaptureError> {
-    linux_endpoint_inode(pid, endpoint)
-        .map(Some)
-        .ok_or(ProcessStopCaptureError::MissingIdentity(
-            "listener socket inode",
-        ))
-}
-
 #[cfg(not(target_os = "linux"))]
 fn capture_linux_socket_inode(
     _pid: u32,
@@ -317,33 +314,9 @@ fn capture_linux_socket_inode(
     Ok(None)
 }
 
-#[cfg(target_os = "linux")]
-fn capture_linux_exec_image(pid: u32) -> Result<Option<Vec<u8>>, ProcessStopCaptureError> {
-    linux_exec_image(pid)
-        .map(Some)
-        .ok_or(ProcessStopCaptureError::MissingIdentity("exec image"))
-}
-
 #[cfg(not(target_os = "linux"))]
 fn capture_linux_exec_image(_pid: u32) -> Result<Option<Vec<u8>>, ProcessStopCaptureError> {
     Ok(None)
-}
-
-#[cfg(target_os = "linux")]
-fn platform_process_stop_supported() -> bool {
-    let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, std::process::id(), 0) };
-    if pidfd < 0 {
-        return false;
-    }
-    unsafe {
-        libc::close(pidfd as i32);
-    }
-    true
-}
-
-#[cfg(target_os = "macos")]
-fn platform_process_stop_supported() -> bool {
-    macos_audit_token_stop_supported()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -351,49 +324,9 @@ fn platform_process_stop_supported() -> bool {
     false
 }
 
-#[cfg(target_os = "linux")]
-fn platform_identity_for_pid(pid: u32) -> Option<ProcessIdentity> {
-    let state = linux_process_state(pid)?;
-    Some(ProcessIdentity::Linux {
-        start_ticks: state.start_ticks,
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn platform_identity_for_pid(pid: u32) -> Option<ProcessIdentity> {
-    let unique = macos_unique_info(pid)?;
-    Some(ProcessIdentity::Macos {
-        unique_id: unique.unique_id,
-        id_version: unique.id_version,
-    })
-}
-
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn platform_identity_for_pid(_pid: u32) -> Option<ProcessIdentity> {
     None
-}
-
-#[cfg(target_os = "linux")]
-fn platform_identity_alive(target: &ProcessStopTarget) -> bool {
-    let ProcessIdentity::Linux { start_ticks } = target.identity else {
-        return false;
-    };
-    linux_process_state(target.endpoint.pid).is_some_and(|state| {
-        state.start_ticks == start_ticks && state.state != "Z" && state.state != "X"
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn platform_identity_alive(target: &ProcessStopTarget) -> bool {
-    let ProcessIdentity::Macos {
-        unique_id,
-        id_version,
-    } = target.identity
-    else {
-        return false;
-    };
-    macos_unique_info(target.endpoint.pid)
-        .is_some_and(|info| info.unique_id == unique_id && info.id_version == id_version)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -409,422 +342,9 @@ enum PlatformSignalOutcome {
     Failed(String),
 }
 
-#[cfg(target_os = "linux")]
-fn platform_validate_and_signal(target: &ProcessStopTarget) -> PlatformSignalOutcome {
-    let ProcessIdentity::Linux { start_ticks } = target.identity else {
-        return PlatformSignalOutcome::IdentityMismatch;
-    };
-    if !linux_pidfd_supported() {
-        return PlatformSignalOutcome::Unsupported;
-    }
-    let Some(before_inode) = linux_endpoint_inode(target.endpoint.pid, &target.endpoint) else {
-        return PlatformSignalOutcome::IdentityMismatch;
-    };
-    if target.linux_socket_inode != Some(before_inode) {
-        return PlatformSignalOutcome::IdentityMismatch;
-    }
-    let pidfd = linux_pidfd_open(target.endpoint.pid);
-    if pidfd < 0 {
-        let error = std::io::Error::last_os_error();
-        return if matches!(
-            error.raw_os_error(),
-            Some(libc::ENOSYS) | Some(libc::EINVAL)
-        ) {
-            PlatformSignalOutcome::Unsupported
-        } else {
-            PlatformSignalOutcome::IdentityMismatch
-        };
-    }
-    let result = (|| {
-        let state = linux_process_state(target.endpoint.pid)
-            .ok_or_else(|| "process identity cannot be reread after pidfd_open".to_string())?;
-        let after_inode = linux_endpoint_inode(target.endpoint.pid, &target.endpoint)
-            .ok_or_else(|| "listener socket inode changed or disappeared".to_string())?;
-        let exec_image = linux_exec_image(target.endpoint.pid)
-            .ok_or_else(|| "exec image cannot be reread".to_string())?;
-        let effective_uid = unsafe { libc::geteuid() };
-        if state.start_ticks != start_ticks
-            || state.effective_uid != target.owner_uid
-            || state.effective_uid != effective_uid
-            || state.cwd.as_ref() != Some(&target.working_directory)
-            || before_inode != after_inode
-            || target.linux_socket_inode != Some(after_inode)
-            || target.linux_exec_image.as_deref() != Some(exec_image.as_slice())
-        {
-            return Err("process identity changed during verification".to_string());
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        unsafe { libc::close(pidfd) };
-        return PlatformSignalOutcome::IdentityMismatch;
-    }
-
-    let signal_result = linux_pidfd_send_signal(pidfd, libc::SIGTERM);
-    let signal_error = std::io::Error::last_os_error();
-    unsafe { libc::close(pidfd) };
-    if signal_result == 0 {
-        PlatformSignalOutcome::Delivered
-    } else {
-        match signal_error.raw_os_error() {
-            Some(libc::ESRCH) => PlatformSignalOutcome::IdentityMismatch,
-            Some(libc::ENOSYS) | Some(libc::EINVAL) => PlatformSignalOutcome::Unsupported,
-            _ => PlatformSignalOutcome::Failed(format!(
-                "pidfd_send_signal(SIGTERM) failed: {signal_error}"
-            )),
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn platform_validate_and_signal(target: &ProcessStopTarget) -> PlatformSignalOutcome {
-    let ProcessIdentity::Macos {
-        unique_id,
-        id_version,
-    } = target.identity
-    else {
-        return PlatformSignalOutcome::IdentityMismatch;
-    };
-    if !macos_audit_token_stop_supported() {
-        return PlatformSignalOutcome::Unsupported;
-    }
-    let Some(info) = macos_unique_info(target.endpoint.pid) else {
-        return PlatformSignalOutcome::IdentityMismatch;
-    };
-    if info.unique_id != unique_id || info.id_version != id_version {
-        return PlatformSignalOutcome::IdentityMismatch;
-    }
-    let Some(bsd) = macos_bsd_info(target.endpoint.pid) else {
-        return PlatformSignalOutcome::IdentityMismatch;
-    };
-    let effective_uid = unsafe { libc::geteuid() };
-    if bsd.uid != target.owner_uid || bsd.uid != effective_uid {
-        return PlatformSignalOutcome::IdentityMismatch;
-    }
-
-    let mut token = [0_u32; 8];
-    token[5] = target.endpoint.pid;
-    token[7] = id_version as u32;
-    let result = unsafe { proc_signal_with_audittoken(token.as_mut_ptr(), libc::SIGTERM) };
-    match result {
-        0 => PlatformSignalOutcome::Delivered,
-        libc::ESRCH => PlatformSignalOutcome::IdentityMismatch,
-        libc::EPERM => PlatformSignalOutcome::Failed("SIGTERM was not permitted".to_string()),
-        libc::EINVAL => PlatformSignalOutcome::Unsupported,
-        error => PlatformSignalOutcome::Failed(format!(
-            "proc_signal_with_audittoken(SIGTERM) failed with errno {error}"
-        )),
-    }
-}
-
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn platform_validate_and_signal(_target: &ProcessStopTarget) -> PlatformSignalOutcome {
     PlatformSignalOutcome::Unsupported
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Debug)]
-struct LinuxProcessState {
-    start_ticks: u64,
-    state: String,
-    effective_uid: u32,
-    cwd: Option<PathBuf>,
-}
-
-#[cfg(target_os = "linux")]
-fn linux_process_state(pid: u32) -> Option<LinuxProcessState> {
-    let directory = PathBuf::from("/proc").join(pid.to_string());
-    let stat = std::fs::read(directory.join("stat")).ok()?;
-    let close = stat.iter().rposition(|byte| *byte == b')')?;
-    let after_comm = std::str::from_utf8(stat.get(close + 2..)?).ok()?;
-    let fields = after_comm.split_whitespace().collect::<Vec<_>>();
-    if fields.len() <= 19 {
-        return None;
-    }
-    let mut effective_uid = None;
-    for line in std::fs::read_to_string(directory.join("status"))
-        .ok()?
-        .lines()
-    {
-        if let Some(rest) = line.strip_prefix("Uid:") {
-            effective_uid = rest
-                .split_whitespace()
-                .nth(1)
-                .and_then(|value| value.parse().ok());
-            break;
-        }
-    }
-    Some(LinuxProcessState {
-        start_ticks: fields[19].parse().ok()?,
-        state: fields[0].to_string(),
-        effective_uid: effective_uid?,
-        cwd: std::fs::read_link(directory.join("cwd")).ok(),
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn linux_endpoint_inode(pid: u32, endpoint: &EndpointKey) -> Option<u64> {
-    let fd_directory = PathBuf::from("/proc").join(pid.to_string()).join("fd");
-    let mut socket_inodes = Vec::new();
-    for fd in std::fs::read_dir(fd_directory).ok()?.filter_map(Result::ok) {
-        if let Ok(target) = std::fs::read_link(fd.path()) {
-            if let Some(text) = target.to_str() {
-                if let Some(inode) = text
-                    .strip_prefix("socket:[")
-                    .and_then(|value| value.strip_suffix(']'))
-                    .and_then(|value| value.parse::<u64>().ok())
-                {
-                    socket_inodes.push(inode);
-                }
-            }
-        }
-    }
-    let effective_uid = unsafe { libc::geteuid() };
-    let mut matches = Vec::new();
-    for (table, address_family) in [
-        ("/proc/net/tcp", crate::domain::AddressFamily::Ipv4),
-        ("/proc/net/tcp6", crate::domain::AddressFamily::Ipv6),
-    ] {
-        let Ok(contents) = std::fs::read_to_string(table) else {
-            continue;
-        };
-        for entry in crate::tcp_table::parse_proc_net_tcp(&contents, address_family).entries {
-            if entry.address_family == endpoint.address_family
-                && entry.address == endpoint.address
-                && entry.port == endpoint.port
-                && entry.uid == effective_uid
-                && socket_inodes.contains(&entry.inode)
-                && !matches.contains(&entry.inode)
-            {
-                matches.push(entry.inode);
-            }
-        }
-    }
-    if matches.len() == 1 {
-        Some(matches[0])
-    } else {
-        None
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn linux_exec_image(pid: u32) -> Option<Vec<u8>> {
-    let image = std::fs::read(PathBuf::from("/proc").join(pid.to_string()).join("auxv")).ok()?;
-    if image.is_empty() {
-        None
-    } else {
-        Some(image)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn linux_pidfd_supported() -> bool {
-    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        let pidfd = linux_pidfd_open(unsafe { libc::getpid() } as u32);
-        if pidfd >= 0 {
-            unsafe { libc::close(pidfd) };
-            true
-        } else {
-            false
-        }
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn linux_pidfd_open(pid: u32) -> i32 {
-    unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32 }
-}
-
-#[cfg(target_os = "linux")]
-fn linux_pidfd_send_signal(pidfd: i32, signal: i32) -> i32 {
-    unsafe { libc::syscall(libc::SYS_pidfd_send_signal, pidfd, signal, 0, 0) as i32 }
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct MacosUniqueInfoRaw {
-    uuid: [u8; 16],
-    unique_id: u64,
-    parent_unique_id: u64,
-    id_version: i32,
-    original_parent_id_version: i32,
-    reserve2: u64,
-    reserve3: u64,
-}
-
-#[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Copy)]
-struct MacosUniqueInfo {
-    unique_id: u64,
-    id_version: i32,
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct MacosBsdInfoRaw {
-    flags: u32,
-    status: u32,
-    xstatus: u32,
-    pid: u32,
-    ppid: u32,
-    uid: u32,
-    gid: u32,
-    ruid: u32,
-    rgid: u32,
-    svuid: u32,
-    svgid: u32,
-    rfu: u32,
-    comm: [u8; 16],
-    name: [u8; 32],
-    nfiles: u32,
-    pgid: u32,
-    pjobc: u32,
-    tdev: u32,
-    tpgid: u32,
-    nice: i32,
-    start_tvsec: u64,
-    start_tvusec: u64,
-}
-
-#[cfg(target_os = "macos")]
-#[derive(Debug, Clone, Copy)]
-struct MacosBsdInfo {
-    uid: u32,
-}
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    fn proc_pidinfo(
-        pid: i32,
-        flavor: i32,
-        arg: u64,
-        buffer: *mut std::ffi::c_void,
-        buffer_size: i32,
-    ) -> i32;
-    fn proc_signal_with_audittoken(audit_token: *mut u32, signal: i32) -> i32;
-}
-
-#[cfg(target_os = "macos")]
-fn macos_unique_info(pid: u32) -> Option<MacosUniqueInfo> {
-    let mut raw = MacosUniqueInfoRaw {
-        uuid: [0; 16],
-        unique_id: 0,
-        parent_unique_id: 0,
-        id_version: 0,
-        original_parent_id_version: 0,
-        reserve2: 0,
-        reserve3: 0,
-    };
-    let result = unsafe {
-        proc_pidinfo(
-            pid as i32,
-            17,
-            0,
-            (&mut raw as *mut MacosUniqueInfoRaw).cast(),
-            std::mem::size_of::<MacosUniqueInfoRaw>() as i32,
-        )
-    };
-    if result != std::mem::size_of::<MacosUniqueInfoRaw>() as i32 {
-        return None;
-    }
-    Some(MacosUniqueInfo {
-        unique_id: raw.unique_id,
-        id_version: raw.id_version,
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn macos_bsd_info(pid: u32) -> Option<MacosBsdInfo> {
-    let mut raw = MacosBsdInfoRaw {
-        flags: 0,
-        status: 0,
-        xstatus: 0,
-        pid: 0,
-        ppid: 0,
-        uid: 0,
-        gid: 0,
-        ruid: 0,
-        rgid: 0,
-        svuid: 0,
-        svgid: 0,
-        rfu: 0,
-        comm: [0; 16],
-        name: [0; 32],
-        nfiles: 0,
-        pgid: 0,
-        pjobc: 0,
-        tdev: 0,
-        tpgid: 0,
-        nice: 0,
-        start_tvsec: 0,
-        start_tvusec: 0,
-    };
-    let result = unsafe {
-        proc_pidinfo(
-            pid as i32,
-            3,
-            0,
-            (&mut raw as *mut MacosBsdInfoRaw).cast(),
-            std::mem::size_of::<MacosBsdInfoRaw>() as i32,
-        )
-    };
-    if result != std::mem::size_of::<MacosBsdInfoRaw>() as i32 {
-        return None;
-    }
-    Some(MacosBsdInfo { uid: raw.uid })
-}
-
-#[cfg(target_os = "macos")]
-fn macos_audit_token_stop_supported() -> bool {
-    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SUPPORTED.get_or_init(macos_audit_token_probe)
-}
-
-#[cfg(target_os = "macos")]
-fn macos_audit_token_probe() -> bool {
-    let Ok(mut child) = std::process::Command::new("sleep")
-        .arg("30")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    let probe_result = (|| {
-        let pid = child.id();
-        let info = macos_unique_info(pid)?;
-        let mut wrong_token = [0_u32; 8];
-        wrong_token[5] = pid;
-        wrong_token[7] = (info.id_version ^ 1) as u32;
-        if unsafe { proc_signal_with_audittoken(wrong_token.as_mut_ptr(), libc::SIGTERM) }
-            != libc::ESRCH
-        {
-            return Some(false);
-        }
-        if child.try_wait().ok()?.is_some() {
-            return Some(false);
-        }
-        let mut token = [0_u32; 8];
-        token[5] = pid;
-        token[7] = info.id_version as u32;
-        if unsafe { proc_signal_with_audittoken(token.as_mut_ptr(), libc::SIGTERM) } != 0 {
-            return Some(false);
-        }
-        for _ in 0..100 {
-            if child.try_wait().ok()?.is_some() {
-                return Some(true);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        Some(false)
-    })();
-    if probe_result != Some(true) {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    probe_result == Some(true)
 }
 
 #[cfg(test)]
@@ -834,22 +354,13 @@ mod tests {
     use std::{net::IpAddr, time::UNIX_EPOCH};
 
     fn listener(pid: u32, port: u16, token: &str, cwd: &std::path::Path) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid,
-                start_token: token.to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port,
-            },
-            owner_uid: Some(unsafe { libc::geteuid() }),
-            process_name: Some("test".to_string()),
-            working_directory: Measurement::complete(cwd.to_path_buf()),
-            project_boundary: None,
-            started_at: Measurement::complete(UNIX_EPOCH),
-            has_controlling_terminal: Some(false),
-        }
+        let mut listener = crate::test_support::listener(port, pid, token, None);
+        listener.owner_uid = Some(unsafe { libc::geteuid() });
+        listener.process_name = Some("test".to_string());
+        listener.working_directory = Measurement::complete(cwd.to_path_buf());
+        listener.started_at = Measurement::complete(UNIX_EPOCH);
+        listener.has_controlling_terminal = Some(false);
+        listener
     }
 
     #[test]

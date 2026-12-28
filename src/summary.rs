@@ -124,22 +124,11 @@ pub fn format_binary_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{DetectionReason, Measurement};
+
     use std::time::UNIX_EPOCH;
 
     fn artifact(path: &str, size: ByteCount, modified: Option<SystemTime>) -> Artifact {
-        Artifact {
-            path: PathBuf::from(path),
-            kind: ArtifactKind::Dependencies,
-            detection_reason: DetectionReason::NodeModulesWithPackageJson,
-            size,
-            latest_modified: match modified {
-                Some(modified) => Measurement::complete(modified),
-                None => Measurement::unknown(),
-            },
-            shared_files: false,
-            project_boundary: None,
-        }
+        crate::test_support::artifact(path, ArtifactKind::Dependencies, size, modified, None)
     }
 
     #[test]

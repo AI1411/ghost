@@ -1,0 +1,464 @@
+use super::*;
+
+#[test]
+fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
+    use crate::{
+        app::AppController,
+        disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+        domain::{IssueCause, IssueDetail, IssueSource, IssueSubject},
+        ports_poll::PortsOutcome,
+        scope::ScanRoot,
+    };
+    use std::{path::PathBuf, time::UNIX_EPOCH};
+
+    let issue = |source: IssueSource, operation: &str, impact: &str| IssueDetail {
+        source,
+        operation: operation.to_string(),
+        subject: IssueSubject::Path(PathBuf::from("/denied/path")),
+        cause: IssueCause::PermissionDenied,
+        impact: impact.to_string(),
+    };
+    let mut app = AppController::new();
+    app.set_scan_roots(vec![ScanRoot {
+        path: PathBuf::from("/home/example"),
+        explicit: false,
+    }]);
+    app.startup();
+    app.handle_disk_event(DiskWorkerEvent::Completed {
+        generation: 1,
+        completion: DiskWorkerCompletion::Partial {
+            issues: vec![issue(
+                IssueSource::Storage,
+                "measure",
+                "size is a lower bound",
+            )],
+        },
+    });
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Failure {
+            issues: vec![issue(IssueSource::Ports, "lsof", "listeners are unknown")],
+        },
+        UNIX_EPOCH,
+    );
+    let mut snapshot = app.snapshot();
+    snapshot.interaction.tab = AppTab::Ports;
+    snapshot.interaction.search = "missing".to_string();
+
+    let lines = diagnostic_text_lines(&snapshot, 100);
+    let text = lines.join("\n");
+    assert!(text.contains("/home/example (default)"));
+    assert!(text.contains("state: partial at "));
+    assert!(text.contains("size is a lower bound"));
+    assert!(text.contains("affected scope: storage measurement"));
+    assert!(text.contains("state: failed"));
+    assert!(text.contains("listeners are unknown"));
+    assert!(text.contains("press r to retry"));
+    assert!(text.contains("search `missing` cannot be evaluated because acquisition failed"));
+}
+
+#[test]
+fn zero_detection_is_distinguished_in_diagnostics() {
+    use crate::{
+        app::AppController,
+        disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+    };
+    let mut app = AppController::new();
+    app.startup();
+    app.handle_disk_event(DiskWorkerEvent::Completed {
+        generation: 1,
+        completion: DiskWorkerCompletion::Success,
+    });
+
+    let text = diagnostic_text_lines(&app.snapshot(), 100).join("\n");
+    assert!(text.contains("state: complete"));
+    assert!(text.contains("detected artifacts: zero"));
+}
+
+#[test]
+fn help_lists_keys_labels_and_unknown_guidance() {
+    let text = help_text_lines().join("\n");
+    for expected in [
+        "q / Ctrl-C quit",
+        "f edit Storage kind/state filters",
+        "s cycle sorting",
+        "LIVE    related to a currently listening process",
+        "PARTIAL some size or timestamp data is missing",
+        "STALE   latest listener refresh failed",
+        "unknown values into exact values",
+    ] {
+        assert!(text.contains(expected), "missing {expected}");
+    }
+}
+#[test]
+fn overview_share_uses_raw_exact_bytes_and_hides_unknowns() {
+    let gib = 1024u64 * 1024 * 1024;
+    let total = ByteCount::Exact((38.6 * gib as f64) as u64);
+    let dependencies = ByteCount::Exact((18.2 * gib as f64) as u64);
+    let build_outputs = ByteCount::Exact((12.4 * gib as f64) as u64);
+    let caches = ByteCount::Exact((8.0 * gib as f64) as u64);
+
+    assert!(share_display(dependencies, total).contains("47.2%"));
+    assert!(share_display(build_outputs, total).contains("32.1%"));
+    assert!(share_display(caches, total).contains("20.7%"));
+    assert_eq!(share_display(ByteCount::Unknown, total), "--");
+    assert!(share_display(ByteCount::Exact(0), ByteCount::Exact(0)).contains("0.0%"));
+}
+
+#[test]
+fn elapsed_display_uses_compact_units() {
+    assert_eq!(format_elapsed(0), "0s");
+    assert_eq!(format_elapsed(59), "59s");
+    assert_eq!(format_elapsed(60), "1m");
+    assert_eq!(format_elapsed(3_600), "1h");
+    assert_eq!(format_elapsed(86_400), "1d");
+}
+
+fn japanese_artifact_app() -> crate::app::AppController {
+    use crate::{
+        disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+        domain::{Artifact, ArtifactKind, ByteCount, Completeness, DetectionReason, Measurement},
+    };
+    use std::{path::PathBuf, time::Duration};
+
+    let mut app = crate::app::AppController::new();
+    app.startup();
+    app.handle_disk_event(DiskWorkerEvent::Artifact {
+        generation: 1,
+        artifact: Artifact {
+            path: PathBuf::from("/開発/非常に長いプロジェクト名/node_modules"),
+            kind: ArtifactKind::Dependencies,
+            detection_reason: DetectionReason::NodeModulesWithPackageJson,
+            size: ByteCount::Exact(1_073_741_824),
+            latest_modified: Measurement {
+                value: Some(SystemTime::now() - Duration::from_secs(86_400)),
+                completeness: Completeness::Complete,
+            },
+            shared_files: false,
+            project_boundary: None,
+        },
+    });
+    app.handle_disk_event(DiskWorkerEvent::Completed {
+        generation: 1,
+        completion: DiskWorkerCompletion::Success,
+    });
+    app
+}
+
+#[test]
+fn test_backend_renders_japanese_paths_at_reference_and_small_sizes() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let app = japanese_artifact_app();
+    let mut snapshot = app.snapshot();
+    snapshot.interaction.tab = AppTab::Storage;
+    snapshot.interaction.selection_key = snapshot
+        .artifacts
+        .first()
+        .map(|item| artifact_key(&item.artifact.path));
+
+    for (width, height) in [(104, 30), (80, 24), (60, 18)] {
+        let backend = TestBackend::new(width, height);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+        let screen = terminal.backend().to_string();
+
+        assert!(
+            screen.contains("STORAGE"),
+            "missing storage at {width}x{height}"
+        );
+        if width == 104 {
+            assert!(
+                screen.contains("開発"),
+                "missing Japanese path at {width}x{height}"
+            );
+        } else {
+            assert!(
+                screen.contains("…"),
+                "missing truncation at {width}x{height}"
+            );
+        }
+        assert!(screen.contains(">") || screen.contains("›"));
+        assert!(
+            screen.contains("LARGE"),
+            "missing text state at {width}x{height}"
+        );
+    }
+
+    snapshot.interaction.detail_key = snapshot.interaction.selection_key.clone();
+    let backend = TestBackend::new(60, 18);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+    let detail_screen = terminal.backend().to_string();
+    assert!(detail_screen.contains("STORAGE DETAIL"));
+    assert!(detail_screen.contains("Esc back"));
+}
+
+#[test]
+fn storage_marks_cleanup_selection_and_ineligible_caches() {
+    use crate::cleanup::capture_selection;
+    use crate::domain::{ArtifactKind, DetectionReason};
+    use std::path::PathBuf;
+
+    let app = japanese_artifact_app();
+    let mut snapshot = app.snapshot();
+    snapshot.interaction.tab = AppTab::Storage;
+    let item = snapshot.artifacts[0].clone();
+    assert_eq!(cleanup_selection_mark(&item, &snapshot), "[ ]");
+    assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("0 selected"));
+
+    snapshot
+        .interaction
+        .cleanup_selections
+        .push(capture_selection(&item.artifact, SystemTime::UNIX_EPOCH));
+    assert_eq!(cleanup_selection_mark(&item, &snapshot), "[x]");
+    assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("1 selected"));
+    assert!(artifact_line(&item, 80, None, "[x]").contains("[x]"));
+
+    snapshot.interaction.cleanup_selections.clear();
+    let mut cache = item.clone();
+    cache.artifact.path = PathBuf::from("/cache/npm");
+    cache.artifact.kind = ArtifactKind::ToolCache;
+    cache.artifact.detection_reason = DetectionReason::KnownToolCache;
+    assert_eq!(cleanup_selection_mark(&cache, &snapshot), "[-]");
+}
+
+#[test]
+fn narrow_storage_uses_simple_rows_but_keeps_text_state_in_summary() {
+    let item = presentation(true, 3000);
+    let wide = artifact_line(&item, 104, None, "[ ]");
+    let medium = artifact_line(&item, 80, None, "[ ]");
+    let narrow = artifact_line(&item, 60, None, "[ ]");
+
+    assert!(wide.contains("LIVE"));
+    assert!(medium.contains("LIVE"));
+    assert!(!narrow.contains("LIVE"));
+    assert!(narrow.contains('…'));
+}
+
+fn presentation(live: bool, port: u16) -> crate::app::ArtifactPresentation {
+    use crate::domain::{
+        AddressFamily, Artifact, ArtifactKind, DetectionReason, EndpointKey, Listener, Measurement,
+    };
+    use crate::signals::{ArtifactSignals, LargeEvidence, OldEvidence};
+    use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
+
+    let artifact = Artifact {
+        path: PathBuf::from("/repo/app/node_modules"),
+        kind: ArtifactKind::Dependencies,
+        detection_reason: DetectionReason::NodeModulesWithPackageJson,
+        size: ByteCount::Exact(2 * 1024 * 1024 * 1024),
+        latest_modified: Measurement::complete(UNIX_EPOCH),
+        shared_files: false,
+        project_boundary: Some(PathBuf::from("/repo/app")),
+    };
+    let listener = Listener {
+        key: EndpointKey {
+            pid: 42,
+            start_token: "start".to_string(),
+            address_family: AddressFamily::Ipv4,
+            address: IpAddr::from([127, 0, 0, 1]),
+            scope_id: None,
+            port,
+        },
+        owner_uid: None,
+        process_name: Some("node".to_string()),
+        working_directory: Measurement::unknown(),
+        project_boundary: Some(PathBuf::from("/repo/app")),
+        started_at: Measurement::unknown(),
+        has_controlling_terminal: Some(true),
+    };
+    crate::app::ArtifactPresentation {
+        artifact,
+        live,
+        signals: ArtifactSignals {
+            old: Some(OldEvidence {
+                latest_modified: UNIX_EPOCH,
+                observed_at: UNIX_EPOCH,
+                age_seconds: 60 * 86_400,
+                threshold_seconds: 60 * 86_400,
+            }),
+            large: Some(LargeEvidence {
+                bytes: 2 * 1024 * 1024 * 1024,
+                lower_bound_only: false,
+                threshold_bytes: 1024 * 1024 * 1024,
+            }),
+        },
+        size_partial: false,
+        time_partial: false,
+        related_listeners: vec![listener],
+    }
+}
+
+#[test]
+fn long_selected_path_leaves_room_for_related_listeners() {
+    use crate::{
+        app::InteractionState,
+        overview::{build_overview, OverviewMeasurement},
+    };
+    use std::time::UNIX_EPOCH;
+
+    let items = (0..12)
+        .map(|index| {
+            let mut item = presentation(true, 3000 + index);
+            item.artifact.path = std::path::PathBuf::from(format!(
+                "/very/long/shared/prefix/that/keeps/going/project-{index}/node_modules"
+            ));
+            item
+        })
+        .collect::<Vec<_>>();
+    let snapshot = RenderSnapshot {
+        interaction: InteractionState {
+            tab: AppTab::Storage,
+            search: String::new(),
+            search_edit: String::new(),
+            search_editing: false,
+            selected_category: None,
+            storage_kind_filters: Vec::new(),
+            storage_state_filters: Vec::new(),
+            storage_sort: crate::app::StorageSort::SizeDescending,
+            port_sort: crate::app::PortSort::PortAscending,
+            filter_modal: false,
+            diagnostics_open: false,
+            help_open: false,
+            overlay_scroll: 0,
+            selection_key: None,
+            scroll: 0,
+            detail_key: None,
+            detail_scroll: 0,
+            port_key_filter: None,
+            ports_return: Vec::new(),
+            cleanup_selections: Vec::new(),
+            cleanup_review: None,
+            process_stop_review: None,
+        },
+        disk: DiskScanStatus::NotStarted,
+        disk_target_count: 0,
+        measured_bytes: ByteCount::Exact(0),
+        ports: Observation::NotStarted,
+        missing_listener: None,
+        volume: None,
+        overview: build_overview(
+            &[],
+            &Observation::NotStarted,
+            OverviewMeasurement::Complete,
+            None,
+            UNIX_EPOCH,
+        ),
+        artifacts: items,
+        scan_roots: Vec::new(),
+        cleanup_review_stale: false,
+    };
+
+    let lines = storage_text_lines(&snapshot, 80, 24);
+    assert!(lines.len() <= 20);
+    assert!(lines
+        .iter()
+        .any(|line| line.starts_with("related listeners:")));
+}
+
+#[test]
+fn missing_requested_selection_is_not_replaced_by_first_row() {
+    let item = presentation(true, 3000);
+    let rows = [&item];
+    let missing_key = "ffff".to_string();
+
+    let (selected, missing) = choose_storage_selection(&rows, Some(&missing_key));
+    assert_eq!(selected, Some(missing_key));
+    assert!(missing);
+
+    let (selected, missing) = choose_storage_selection(&rows, None);
+    assert_eq!(
+        selected,
+        Some(artifact_key(std::path::Path::new("/repo/app/node_modules")))
+    );
+    assert!(!missing);
+}
+
+#[test]
+fn ports_summary_counts_endpoints_and_processes_separately() {
+    use crate::domain::{AddressFamily, EndpointKey, Listener, Measurement};
+    use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
+
+    fn port_listener(pid: u32, token: &str, ipv6: bool, port: u16, tty: bool) -> Listener {
+        Listener {
+            key: EndpointKey {
+                pid,
+                start_token: token.to_string(),
+                address_family: if ipv6 {
+                    AddressFamily::Ipv6
+                } else {
+                    AddressFamily::Ipv4
+                },
+                address: if ipv6 {
+                    "::1".parse().unwrap()
+                } else {
+                    IpAddr::from([127, 0, 0, 1])
+                },
+                scope_id: None,
+                port,
+            },
+            owner_uid: None,
+            process_name: Some("node".to_string()),
+            working_directory: Measurement::complete(PathBuf::from("/repo/app")),
+            project_boundary: None,
+            started_at: Measurement::complete(UNIX_EPOCH),
+            has_controlling_terminal: Some(tty),
+        }
+    }
+
+    let mut listeners = vec![
+        port_listener(1, "node", false, 3000, true),
+        port_listener(1, "node", true, 3000, true),
+    ];
+    listeners.extend(
+        (2..=7)
+            .map(|pid| port_listener(pid, &pid.to_string(), false, (3000 + pid) as u16, pid != 7)),
+    );
+    assert_eq!(listeners.len(), 8);
+    let processes = listeners
+        .iter()
+        .map(|listener| (listener.key.pid, listener.key.start_token.clone()))
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    assert_eq!(processes, 7);
+
+    let rows = listeners
+        .iter()
+        .map(|listener| listener_row(listener, false, false, 100))
+        .collect::<Vec<_>>();
+    assert!(rows.iter().any(|row| row.contains("127.0.0.1:3000")));
+    assert!(rows.iter().any(|row| row.contains("[::1]:3000")));
+    assert!(rows.iter().any(|row| row.contains("DETACHED")));
+}
+
+#[test]
+fn missing_listener_row_says_no_longer_listening() {
+    let item = presentation(true, 3000);
+    let listener = item.related_listeners[0].clone();
+    let line = listener_row(&listener, true, true, 100);
+
+    assert!(line.contains("No longer listening"));
+}
+
+#[test]
+fn simultaneous_judgments_put_live_first() {
+    let line = artifact_line(&presentation(true, 3000), 100, None, "[ ]");
+
+    assert!(line.find("LIVE").unwrap() < line.find("OLD").unwrap());
+    assert!(line.find("OLD").unwrap() < line.find("LARGE").unwrap());
+}
+
+#[test]
+fn selected_summary_uses_only_the_current_items_listeners() {
+    let first = selected_summary_lines(&presentation(true, 3000), 100).join("\n");
+    let second = selected_summary_lines(&presentation(true, 4000), 20).join("\n");
+
+    assert!(first.contains(":3000 node(pid 42)"));
+    assert!(!first.contains(":4000"));
+    let flattened = second.replace('\n', "");
+    assert!(flattened.contains(":4000 node(pid 42)"));
+    assert!(flattened.contains("/repo/app/node_modules"));
+    assert!(!second.contains('…'));
+    assert!(!second.contains(":3000"));
+}

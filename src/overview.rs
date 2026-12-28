@@ -107,47 +107,23 @@ pub fn category_name(kind: ArtifactKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        net::IpAddr,
-        path::PathBuf,
-        time::{Duration, UNIX_EPOCH},
-    };
+    use std::time::{Duration, UNIX_EPOCH};
 
-    use crate::domain::{AddressFamily, DetectionReason, EndpointKey, Measurement};
+    use crate::domain::Measurement;
 
     use super::*;
 
     const NOW: SystemTime = UNIX_EPOCH;
 
     fn artifact(path: &str, kind: ArtifactKind, size: ByteCount) -> Artifact {
-        Artifact {
-            path: PathBuf::from(path),
-            kind,
-            detection_reason: DetectionReason::NodeModulesWithPackageJson,
-            size,
-            latest_modified: Measurement::complete(NOW),
-            shared_files: false,
-            project_boundary: None,
-        }
+        crate::test_support::artifact(path, kind, size, Some(NOW), None)
     }
 
     fn listener(detached: bool) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid: 1,
-                start_token: "start".to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port: 3000,
-            },
-            owner_uid: None,
-            process_name: None,
-            working_directory: Measurement::unknown(),
-            project_boundary: None,
-            started_at: Measurement::complete(NOW - Duration::from_secs(90_000)),
-            has_controlling_terminal: Some(!detached),
-        }
+        let mut listener = crate::test_support::listener(3000, 1, "start", None);
+        listener.started_at = Measurement::complete(NOW - Duration::from_secs(90_000));
+        listener.has_controlling_terminal = Some(!detached);
+        listener
     }
 
     #[test]

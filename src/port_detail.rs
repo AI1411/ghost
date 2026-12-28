@@ -164,37 +164,22 @@ fn age_description(started: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use std::{
-        net::IpAddr,
         path::PathBuf,
         time::{Duration, UNIX_EPOCH},
     };
 
     use crate::{
-        domain::{
-            AddressFamily, Artifact, ArtifactKind, DetectionReason, EndpointKey, Measurement,
-        },
+        domain::{Artifact, ArtifactKind, DetectionReason, Measurement},
         signals::ArtifactSignals,
     };
 
     use super::*;
 
     fn listener(boundary: &str) -> Listener {
-        Listener {
-            key: EndpointKey {
-                pid: 42,
-                start_token: "start".to_string(),
-                address_family: AddressFamily::Ipv4,
-                address: IpAddr::from([127, 0, 0, 1]),
-                scope_id: None,
-                port: 3000,
-            },
-            owner_uid: None,
-            process_name: Some("node".to_string()),
-            working_directory: Measurement::unknown(),
-            project_boundary: Some(PathBuf::from(boundary)),
-            started_at: Measurement::unknown(),
-            has_controlling_terminal: Some(false),
-        }
+        let mut listener = crate::test_support::listener(3000, 42, "start", Some(boundary));
+        listener.process_name = Some("node".to_string());
+        listener.has_controlling_terminal = Some(false);
+        listener
     }
 
     fn presentation(path: &str, boundary: &str) -> ArtifactPresentation {
