@@ -391,6 +391,42 @@ fn app_with_related_artifact(listeners: Vec<Listener>) -> AppController {
 }
 
 #[test]
+fn reset_keeps_cleanup_sort_and_related_return_without_measuring() {
+    let mut app = app_with_related_artifact(vec![listener(1234, Some("/repo/app"))]);
+    app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+    app.interaction.storage_sort = StorageSort::Path;
+    app.interaction.search = "missing".into();
+    app.interaction
+        .storage_kind_filters
+        .push(ArtifactKind::BuildOutput);
+    app.interaction
+        .storage_state_filters
+        .push(StorageStateFilter::Large);
+    assert!(app.current_storage_keys().is_empty());
+    assert!(matches!(
+        app.handle_input(AppInput::ResetFilters, 0, 24, 80)
+            .as_slice(),
+        [AppAction::Render(_)]
+    ));
+    assert_eq!(app.current_storage_keys().len(), 1);
+    assert_eq!(app.interaction.cleanup_selections.len(), 1);
+    assert_eq!(app.interaction.storage_sort, StorageSort::Path);
+    app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+    assert_eq!(app.interaction.tab, AppTab::Ports);
+    app.interaction.search = "missing".into();
+    app.handle_input(AppInput::StartSearch, 0, 24, 80);
+    assert!(app
+        .handle_input(AppInput::ResetFilters, 0, 24, 80)
+        .is_empty());
+    assert_eq!(app.interaction.search, "missing");
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    app.handle_input(AppInput::ResetFilters, 0, 24, 80);
+    assert_eq!(app.current_port_keys().len(), 1);
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.interaction.tab, AppTab::Storage);
+}
+
+#[test]
 fn overview_p_uses_only_the_displayed_largest_artifact() {
     let mut app = AppController::new();
     app.startup();

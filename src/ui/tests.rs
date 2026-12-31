@@ -55,6 +55,47 @@ fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
     assert!(text.contains("listeners are unknown"));
     assert!(text.contains("press r to retry"));
     assert!(text.contains("search `missing` cannot be evaluated because acquisition failed"));
+    assert!(ports_text_lines(&snapshot, 80, 24)
+        .join("\n")
+        .contains("scan failed"));
+    assert!(storage_text_lines(&snapshot, 80, 24)
+        .join("\n")
+        .contains("Incomplete scan"));
+}
+
+#[test]
+fn empty_lists_distinguish_in_progress_zero_and_filtered() {
+    use crate::{app::AppController, ports_poll::PortsOutcome};
+    let mut app = AppController::new();
+    app.startup();
+    assert!(storage_text_lines(&app.snapshot(), 80, 24)
+        .join("\n")
+        .contains("Scanning"));
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success {
+            listeners: vec![crate::test_support::listener(3000, 1, "start", None)],
+        },
+        std::time::UNIX_EPOCH,
+    );
+    let mut snapshot = app.snapshot();
+    snapshot.interaction.search = "not-a-match".into();
+    snapshot.artifacts = vec![presentation(false, 3000)];
+    for lines in [
+        ports_text_lines(&snapshot, 80, 24),
+        storage_text_lines(&snapshot, 80, 24),
+    ] {
+        let text = lines.join("\n");
+        assert!(text.contains("0 of 1") && text.contains("Shift+R"));
+        assert!(!text.contains("no listeners"));
+    }
+    snapshot.ports = Observation::Success {
+        value: vec![],
+        observed_at: std::time::UNIX_EPOCH,
+    };
+    assert!(ports_text_lines(&snapshot, 80, 24)
+        .join("\n")
+        .contains("no listeners"));
 }
 
 #[test]
