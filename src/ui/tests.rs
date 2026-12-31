@@ -498,6 +498,8 @@ fn compact_project_selection_shows_candidate_size_and_listeners() {
     );
     app.handle_input(AppInput::OpenTab(AppTab::Storage), 0, 24, 40);
     app.handle_input(AppInput::ToggleProjects, 0, 24, 40);
+    let short = storage_text_lines(&app.snapshot(), 40, 8);
+    assert!(short[0].starts_with('>') && short[0].contains("/repo"));
     let lines = storage_text_lines(&app.snapshot(), 40, 24);
     assert!(lines.iter().any(|line| line.contains("/repo")));
     assert!(lines

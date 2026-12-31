@@ -329,7 +329,10 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         .clone()
         .or_else(|| rows.first().map(|row| row.key()));
     let mut lines = vec![
-        "PROJECTS - Enter items - g all items - / search path".to_string(),
+        truncate_cells(
+            "PROJECTS - Enter items - g all items - / search path",
+            width,
+        ),
         if width < 64 {
             "  TOTAL       PROJECT"
         } else {
@@ -337,6 +340,10 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         }
         .to_string(),
     ];
+    if height < 13 {
+        lines.clear();
+    }
+    let mut summary = None;
     if rows.is_empty() {
         lines.push("No matching projects".into());
     }
@@ -365,16 +372,13 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
             }
             ports
         };
+        if Some(row.key()) == selected && (width < 64 || ports.len() > 16) {
+            summary = Some(format!(
+                "Candidates {} · TCP {ports}",
+                format_byte_count(row.candidates)
+            ));
+        }
         if width < 64 {
-            if Some(row.key()) == selected {
-                lines.insert(
-                    1,
-                    format!(
-                        "Candidates {} · TCP {ports}",
-                        format_byte_count(row.candidates)
-                    ),
-                );
-            }
             let prefix = if width < 26 {
                 format!("{marker} ")
             } else {
@@ -395,6 +399,7 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
             truncate_cells(&ports, 16)
         ));
     }
+    lines.extend(summary);
     if !matches!(snapshot.disk, DiskScanStatus::Success { .. }) {
         lines.push("Incomplete scan · totals may change".into());
     }
