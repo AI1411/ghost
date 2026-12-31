@@ -151,11 +151,7 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
                         .selection_key
                         .as_ref()
                         .is_none_or(|key| listener_key(listener) == *key)
-                        && state
-                            .port_key_filter
-                            .as_ref()
-                            .is_none_or(|filter| filter.contains(&listener_key(listener)))
-                        && listener_matches_search(listener, state.active_search())
+                        && state.matches_listener(listener)
                 })
             });
             if present {
@@ -164,8 +160,16 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
                     keys.push("x stop review");
                 }
             }
-            if !state.ports_return.is_empty() {
+            if state
+                .ports_return
+                .last()
+                .is_some_and(|origin| state.search.is_empty() || state.search == origin.search)
+            {
                 keys.push("Esc back");
+            } else if !state.search.is_empty() {
+                keys.push("Esc clear search");
+            } else if state.exact_port.is_some() {
+                keys.push("Esc all ports");
             }
             keys.push("s sort");
         }

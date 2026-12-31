@@ -171,6 +171,21 @@ fn japanese_artifact_app() -> crate::app::AppController {
 }
 
 #[test]
+fn empty_exact_port_lookup_does_not_offer_to_stop_an_unrelated_listener() {
+    let mut snapshot = japanese_artifact_app().snapshot();
+    snapshot.interaction.tab = AppTab::Ports;
+    snapshot.interaction.exact_port = Some(3000);
+    snapshot.ports = Observation::Success {
+        value: vec![crate::test_support::listener(13000, 1, "start", None)],
+        observed_at: std::time::UNIX_EPOCH,
+    };
+    let hints = footer::key_hints(&snapshot, 80);
+    assert!(hints.starts_with("Esc all ports") && !hints.contains("stop"));
+    snapshot.interaction.search = "missing".into();
+    assert!(footer::key_hints(&snapshot, 80).starts_with("Esc clear search"));
+}
+
+#[test]
 fn footer_tracks_modes_and_keeps_long_review_choices_visible() {
     use crate::app::AppInput;
     use ratatui::{backend::TestBackend, Terminal};

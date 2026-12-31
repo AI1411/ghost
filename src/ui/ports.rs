@@ -55,7 +55,7 @@ pub(super) fn ports_text_lines(
     }
     let title = snapshot.interaction.exact_port.map_or_else(
         || "PORTS  /  TCP listeners".to_string(),
-        |port| format!("PORTS  /  TCP {port} · Esc all ports"),
+        |port| format!("PORTS  /  TCP {port}"),
     );
     let Some(listeners) = snapshot.ports.value() else {
         return vec![title, "listeners unavailable".to_string()];
