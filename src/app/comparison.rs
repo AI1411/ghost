@@ -1,0 +1,151 @@
+use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use crate::{display::sanitize_path_bytes, domain::ByteCount, runtime::DiskScanStatus};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Baseline {
+    sizes: BTreeMap<PathBuf, ByteCount>,
+    complete: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sample {
+    Measured(ByteCount),
+    Absent,
+    Unknown,
+}
+
+impl Sample {
+    fn bytes(self) -> Option<u64> {
+        match self {
+            Self::Measured(ByteCount::Exact(size)) => Some(size),
+            Self::Absent => Some(0),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) struct Change<'a> {
+    pub path: &'a Path,
+    pub before: Sample,
+    pub after: Sample,
+}
+
+impl Change<'_> {
+    pub fn delta(&self) -> Option<i128> {
+        Some(i128::from(self.after.bytes()?) - i128::from(self.before.bytes()?))
+    }
+}
+
+impl Baseline {
+    pub(super) fn capture(status: &DiskScanStatus) -> Option<Self> {
+        let (artifacts, complete) = match status {
+            DiskScanStatus::Success { artifacts, .. } => (artifacts, true),
+            DiskScanStatus::Partial { artifacts, .. } => (artifacts, false),
+            _ => return None,
+        };
+        Some(Self {
+            sizes: artifacts.iter().map(|a| (a.path.clone(), a.size)).collect(),
+            complete,
+        })
+    }
+
+    fn compare<'a>(&'a self, status: &'a DiskScanStatus, query: &str) -> Vec<Change<'a>> {
+        let (artifacts, missing) = match status {
+            DiskScanStatus::Success { artifacts, .. } => (artifacts, Sample::Absent),
+            DiskScanStatus::Partial { artifacts, .. } => (artifacts, Sample::Unknown),
+            _ => return Vec::new(),
+        };
+        let mut pairs: BTreeMap<&Path, _> = self
+            .sizes
+            .iter()
+            .map(|(path, size)| (path.as_path(), (Sample::Measured(*size), missing)))
+            .collect();
+        let initial = if self.complete {
+            Sample::Absent
+        } else {
+            Sample::Unknown
+        };
+        for artifact in artifacts {
+            pairs.entry(&artifact.path).or_insert((initial, missing)).1 =
+                Sample::Measured(artifact.size);
+        }
+        let query = query.to_lowercase();
+        let mut rows: Vec<_> = pairs
+            .into_iter()
+            .filter(|(path, _)| {
+                query.is_empty() || sanitize_path_bytes(path).to_lowercase().contains(&query)
+            })
+            .map(|(path, (before, after))| Change {
+                path,
+                before,
+                after,
+            })
+            .collect();
+        rows.sort_by_key(|row| Reverse(row.delta()));
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::ArtifactKind;
+    use std::time::UNIX_EPOCH;
+
+    fn scan(entries: &[(&str, ByteCount)], partial: bool) -> DiskScanStatus {
+        let artifacts = entries
+            .iter()
+            .map(|(path, size)| {
+                crate::test_support::artifact(path, ArtifactKind::BuildOutput, *size, None, None)
+            })
+            .collect();
+        if partial {
+            DiskScanStatus::Partial {
+                artifacts,
+                observed_at: UNIX_EPOCH,
+                issues: vec![],
+            }
+        } else {
+            DiskScanStatus::Success {
+                artifacts,
+                observed_at: UNIX_EPOCH,
+            }
+        }
+    }
+
+    #[test]
+    fn growth_order_includes_new_removed_and_unknown_sizes() {
+        use ByteCount::{AtLeast, Exact};
+        let baseline = Baseline::capture(&scan(
+            &[("gone", Exact(9)), ("a", Exact(1)), ("b", AtLeast(3))],
+            false,
+        ))
+        .unwrap();
+        let current = scan(
+            &[("new", Exact(2)), ("a", Exact(u64::MAX)), ("b", Exact(6))],
+            false,
+        );
+        let rows = baseline.compare(&current, "");
+        assert_eq!(
+            rows.iter().map(Change::delta).collect::<Vec<_>>(),
+            [Some(i128::from(u64::MAX) - 1), Some(2), Some(-9), None]
+        );
+        assert_eq!(rows[1].before, Sample::Absent);
+        assert_eq!(rows[2].after, Sample::Absent);
+    }
+
+    #[test]
+    fn incomplete_scans_cannot_prove_absence() {
+        let partial = scan(&[], true);
+        let full = scan(&[("target", ByteCount::Exact(42))], false);
+        for (before, after) in [(&partial, &full), (&full, &partial)] {
+            let baseline = Baseline::capture(before).unwrap();
+            assert_eq!(baseline.compare(after, "target")[0].delta(), None);
+        }
+    }
+}

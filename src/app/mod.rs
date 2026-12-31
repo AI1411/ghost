@@ -1,4 +1,5 @@
 mod cleanup_flow;
+pub(crate) mod comparison;
 mod events;
 mod input;
 mod navigation;
