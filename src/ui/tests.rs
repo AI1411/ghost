@@ -1,4 +1,17 @@
 #[test]
+fn compact_bind_rows_keep_pid_port_and_status() {
+    let mut listener = crate::test_support::listener(54321, 98765, "start", None);
+    listener.has_controlling_terminal = Some(false);
+    for width in [36, 40, 52, 79] {
+        let row = listener_row(&listener, true, false, width);
+        assert!(
+            row.contains(":54321") && row.contains("98765 DETACHED"),
+            "{row}"
+        );
+    }
+}
+
+#[test]
 fn bind_scope_in_list_and_detail() {
     let mut listener = crate::test_support::listener(3000, 105, "start", None);
     for (ip, label) in [

@@ -100,7 +100,8 @@ pub(super) fn ports_text_lines(
             }
         ),
         match width {
-            0..80 => " SCOPE BIND ADDRESS  PROCESS PID SIGNAL",
+            0..52 => " SCOPE PORT     PID SIGNAL   PROCESS",
+            52..80 => " SCOPE BIND ADDRESS     PID SIGNAL   PROCESS",
             80..104 => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME SIGNAL",
             _ => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME TTY   SIGNAL",
         }.to_string(),
@@ -229,16 +230,21 @@ pub(super) fn listener_row(
         "—"
     };
     if width < 80 {
-        let endpoint_width = width.saturating_sub(38).max(13);
-        let endpoint = truncate_cells_middle(&endpoint, endpoint_width);
-        let process = truncate_cells(&process, 10);
-        return truncate_cells(
-            &format!(
-                "{marker}{scope:<5} {endpoint} {process:<10} {:>5} {signal}",
-                listener.key.pid
-            ),
-            width,
+        let endpoint = if width < 52 {
+            format!(":{}", listener.key.port)
+        } else {
+            truncate_cells_middle(&endpoint, width.saturating_sub(38).max(15))
+        };
+        let signal = if missing && width < 44 {
+            "GONE"
+        } else {
+            signal
+        };
+        let row = format!(
+            "{marker}{scope:<5} {endpoint} {:>5} {signal} {process}",
+            listener.key.pid
         );
+        return truncate_cells(&row, width);
     }
     let mut process = truncate_cells_middle(&process, 12);
     let padding = 12usize.saturating_sub(crate::display::cell_width(&process));
