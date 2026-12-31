@@ -630,6 +630,9 @@ impl AppController {
         if should_restore {
             if let Some(return_state) = self.interaction.ports_return.pop() {
                 self.interaction.tab = return_state.tab;
+                if return_state.tab == AppTab::Overview {
+                    self.interaction.storage_view = StorageView::Artifacts;
+                }
                 self.interaction.search = return_state.search;
                 self.interaction.selected_category = return_state.selected_category;
                 self.interaction.storage_kind_filters = return_state.storage_kind_filters;
