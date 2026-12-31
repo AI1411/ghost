@@ -7,11 +7,12 @@ use std::{
 use super::*;
 
 type Owners = BTreeSet<(u32, String)>;
+type Baseline = (BTreeMap<SocketAddr, Owners>, BTreeSet<u32>);
 const LIMIT: usize = 100;
 
 #[derive(Default, Debug)]
 pub(super) struct History {
-    previous: Option<BTreeMap<SocketAddr, Owners>>,
+    previous: Option<Baseline>,
 }
 
 impl History {
@@ -59,7 +60,7 @@ impl History {
                 .or_default()
                 .insert((key.pid, key.start_token.clone()));
         }
-        if let Some(previous) = self.previous.as_ref() {
+        if let Some((previous, unreadable)) = self.previous.as_ref() {
             if !uncertain.is_empty() {
                 for (addr, owners) in previous {
                     if owners.iter().any(|(pid, _)| uncertain.contains(pid)) {
@@ -92,12 +93,14 @@ impl History {
                         record(format!("STOP PID {pid}"));
                     }
                     for (pid, _) in new.difference(old) {
-                        record(format!("START PID {pid}"));
+                        if old.is_empty() || !unreadable.contains(pid) {
+                            record(format!("START PID {pid}"));
+                        }
                     }
                 }
             }
         }
-        self.previous = Some(current);
+        self.previous = Some((current, uncertain));
     }
 }
 
@@ -128,21 +131,33 @@ mod tests {
                 &mut log,
             )
         };
-        observe(vec![listener(3000, 42, "a", None)]);
         observe(vec![
+            listener(3000, 42, "a", None),
+            listener(3002, 45, "d", None),
+        ]);
+        observe(vec![
+            listener(3002, 45, "d", None),
             listener(3000, 44, "c", None),
             listener(3001, 43, "b", None),
         ]);
-        observe(vec![listener(3000, 44, "c", None)]);
+        observe(vec![
+            listener(3000, 44, "c", None),
+            listener(3002, 45, "d", None),
+        ]);
         assert_eq!(log.len(), 2);
         assert!(log[0].contains("STOP PID 43") && log[1].contains("START PID 43"));
         history.observe(
             &PortsOutcome::Success {
-                listeners: vec![listener(3000, 44, "c", None)],
+                listeners: vec![
+                    listener(3000, 44, "c", None),
+                    listener(3002, 45, "d", None),
+                    listener(3002, 42, "a", None),
+                ],
             },
             SystemTime::UNIX_EPOCH,
             &mut log,
         );
+        assert_eq!(log.len(), 3);
         assert!(log[0].contains("REPLACED PID 42 -> 44"));
     }
 
