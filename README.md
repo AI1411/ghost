@@ -46,6 +46,7 @@ cargo build --release --locked
 | `s` | Storage / Ports の並べ替えを切り替える |
 | `p` | Storage または Overview から関連する待受へ移動 |
 | `Space` | 整理対象の選択を切り替える |
+| `v` | Storage で絞り込み外も含めて選択済みだけを表示。`Space` で解除、`Esc` で元の一覧へ |
 | `c` | 選択した整理対象の確認画面を開く |
 | `x` | 選択した待受プロセスの終了確認を開く |
 | `r` | ディスクと待受を再スキャン |
