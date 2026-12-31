@@ -71,6 +71,8 @@ pub enum AppInput {
     MoveDown,
     PageUp,
     PageDown,
+    Home,
+    End,
     Enter,
     Escape,
     Other,

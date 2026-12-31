@@ -116,10 +116,16 @@ pub(super) fn ports_text_lines(
         .selection_key
         .clone()
         .or_else(|| rows.first().map(listener_key));
-    let scroll = snapshot
-        .interaction
-        .scroll
-        .min(rows.len().saturating_sub(1));
+    let selected_index = selected_key.as_ref().and_then(|key| {
+        rows.iter()
+            .position(|listener| listener_key(listener) == *key)
+    });
+    let scroll = shared::list_start(
+        snapshot.interaction.scroll,
+        selected_index,
+        rows.len(),
+        capacity,
+    );
     for listener in rows.iter().skip(scroll).take(capacity) {
         let key = listener_key(listener);
         let missing = snapshot
