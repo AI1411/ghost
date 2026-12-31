@@ -55,6 +55,9 @@ impl AppController {
                         &completion,
                         crate::disk_worker::DiskWorkerCompletion::Success
                     ) {
+                        if let Some(baseline) = &mut self.interaction.baseline {
+                            std::sync::Arc::make_mut(baseline).verify_missing(&artifacts);
+                        }
                         let present = artifacts
                             .iter()
                             .map(|artifact| artifact.path.as_path())

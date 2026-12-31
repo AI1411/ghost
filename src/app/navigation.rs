@@ -72,6 +72,8 @@ impl AppController {
                                 )
                         })
                         .unwrap_or(1)
+                } else if self.interaction.storage_view == StorageView::Changes {
+                    snapshot.change_detail(key, viewport_width).len()
                 } else {
                     snapshot
                         .artifacts
@@ -212,6 +214,9 @@ impl AppController {
 
     pub(super) fn current_storage_keys(&self) -> Vec<String> {
         let snapshot = self.snapshot();
+        if self.interaction.storage_view == StorageView::Changes {
+            return snapshot.changes().iter().map(|row| row.key()).collect();
+        }
         if self.interaction.storage_view == StorageView::Projects {
             return snapshot
                 .project_rows()

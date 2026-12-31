@@ -28,14 +28,22 @@ impl AppController {
     }
 
     pub(super) fn handle_start_search(&mut self) -> Vec<AppAction> {
+        if self.interaction.tab == AppTab::Storage
+            && self.interaction.storage_view == StorageView::Changes
+        {
+            self.interaction.detail_key = None;
+            self.interaction.detail_scroll = 0;
+        }
         self.interaction.search_editing = true;
         self.interaction.search_edit = self.interaction.search.clone();
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }
 
     pub(super) fn handle_toggle_filter_mode(&mut self) -> Vec<AppAction> {
-        if self.interaction.storage_view == StorageView::Projects
-            || self.interaction.tab != AppTab::Storage
+        if matches!(
+            self.interaction.storage_view,
+            StorageView::Projects | StorageView::Changes
+        ) || self.interaction.tab != AppTab::Storage
             || self.interaction.detail_key.is_some()
         {
             return Vec::new();
@@ -46,7 +54,12 @@ impl AppController {
 
     pub(super) fn handle_cycle_sort(&mut self) -> Vec<AppAction> {
         match self.interaction.tab {
-            AppTab::Storage if self.interaction.storage_view == StorageView::Projects => {
+            AppTab::Storage
+                if matches!(
+                    self.interaction.storage_view,
+                    StorageView::Projects | StorageView::Changes
+                ) =>
+            {
                 return Vec::new()
             }
             AppTab::Storage => {

@@ -1,4 +1,5 @@
 mod cleanup_flow;
+pub(crate) mod comparison;
 mod events;
 mod input;
 mod navigation;
@@ -57,6 +58,9 @@ pub enum AppInput {
     ToggleFilterMode,
     CycleSort,
     ToggleProjects,
+    SetBaseline,
+    ClearBaseline,
+    ToggleChanges,
     ToggleCleanupSelection,
     ShowSelected,
     OpenCleanupReview,
@@ -170,6 +174,7 @@ pub struct InteractionState {
     pub selected_category: Option<ArtifactKind>,
     pub storage_kind_filters: Vec<ArtifactKind>,
     pub storage_state_filters: Vec<StorageStateFilter>,
+    pub baseline: Option<std::sync::Arc<comparison::Baseline>>,
     pub storage_view: StorageView,
     pub storage_sort: StorageSort,
     pub port_sort: PortSort,

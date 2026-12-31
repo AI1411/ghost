@@ -469,6 +469,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             selected_category: None,
             storage_kind_filters: Vec::new(),
             storage_state_filters: Vec::new(),
+            baseline: None,
             storage_view: crate::app::StorageView::Artifacts,
             storage_sort: crate::app::StorageSort::SizeDescending,
             port_sort: crate::app::PortSort::PortAscending,

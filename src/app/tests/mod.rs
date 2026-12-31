@@ -37,6 +37,50 @@ fn listener(port: u16, boundary: Option<&str>) -> Listener {
 }
 
 #[test]
+fn comparison_keeps_baseline_through_rescans_until_reset_or_clear() {
+    let mut app = AppController::new();
+    app.startup();
+    app.switch_tab(AppTab::Storage);
+    for generation in 1..=3 {
+        app.handle_input(AppInput::SetBaseline, 0, 24, 80);
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation,
+            artifact: artifact(
+                "/a/target",
+                Some("/a"),
+                ByteCount::Exact(generation * 10),
+                0,
+            ),
+        });
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation,
+            completion: DiskWorkerCompletion::Success,
+        });
+        if generation == 1 {
+            assert!(app.interaction.baseline.is_none());
+            app.handle_input(AppInput::SetBaseline, 0, 24, 80);
+        }
+        assert_eq!(
+            app.snapshot().changes()[0].delta(),
+            Some(i128::from(generation - 1) * 10)
+        );
+        if generation < 3 {
+            app.handle_input(AppInput::Rescan, generation * 1000, 24, 80);
+            assert!(app.snapshot().changes().is_empty());
+        }
+    }
+    app.handle_input(AppInput::SetBaseline, 0, 24, 80);
+    assert_eq!(app.snapshot().changes()[0].delta(), Some(0));
+    app.handle_input(AppInput::ToggleChanges, 0, 24, 80);
+    assert_eq!(app.interaction.storage_view, StorageView::Artifacts);
+    app.handle_input(AppInput::ToggleChanges, 0, 24, 80);
+    assert_eq!(app.interaction.storage_view, StorageView::Changes);
+    app.handle_input(AppInput::ClearBaseline, 0, 24, 80);
+    assert!(app.interaction.baseline.is_none());
+    assert_eq!(app.interaction.storage_view, StorageView::Artifacts);
+}
+
+#[test]
 fn project_summary_scopes_cleanup_and_restores_selected_project() {
     let mut app = AppController::new();
     app.startup();

@@ -171,6 +171,11 @@ pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<Str
             {
                 snapshot.project_rows().len()
             }
+            AppTab::Storage
+                if snapshot.interaction.storage_view == crate::app::StorageView::Changes =>
+            {
+                snapshot.changes().len()
+            }
             AppTab::Storage => snapshot.visible_artifacts().len(),
             AppTab::Ports => snapshot
                 .ports
