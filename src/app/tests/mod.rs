@@ -37,6 +37,53 @@ fn listener(port: u16, boundary: Option<&str>) -> Listener {
 }
 
 #[test]
+fn project_summary_scopes_cleanup_and_restores_selected_project() {
+    let mut app = AppController::new();
+    app.startup();
+    let mut cache = artifact("/a/cache", Some("/a"), ByteCount::Exact(500), 0);
+    cache.kind = ArtifactKind::ToolCache;
+    for artifact in [
+        cache,
+        artifact("/a/node_modules", Some("/a"), ByteCount::Exact(30), 0),
+        artifact("/a/out", Some("/a"), ByteCount::Unknown, 0),
+        artifact("/b/node_modules", Some("/b"), ByteCount::Exact(12), 0),
+    ] {
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact,
+        });
+    }
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success {
+            listeners: vec![listener(3000, Some("/a"))],
+        },
+        T0,
+    );
+    app.switch_tab(AppTab::Storage);
+    app.toggle_projects();
+    let snapshot = app.snapshot();
+    let rows = snapshot.project_rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].total, ByteCount::AtLeast(30));
+    assert_eq!(rows[0].candidates, ByteCount::Exact(30));
+    assert_eq!(
+        rows[0].ports.iter().copied().collect::<Vec<_>>(),
+        vec![3000]
+    );
+    app.handle_input(AppInput::MoveDown, 0, 24, 80);
+    app.handle_enter();
+    assert_eq!(app.current_storage_keys().len(), 1);
+    app.handle_toggle_cleanup_selection();
+    assert_eq!(
+        app.interaction.cleanup_selections[0].path,
+        Path::new("/b/node_modules")
+    );
+    app.handle_escape();
+    assert_eq!(app.interaction.selection_key, Some(rows[1].key()));
+}
+
+#[test]
 fn startup_renders_before_starting_measurements() {
     let mut app = AppController::new();
     let actions = app.startup();

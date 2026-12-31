@@ -92,3 +92,33 @@ impl RenderSnapshot {
             .collect()
     }
 }
+
+impl AppController {
+    pub(super) fn change_storage_view(&mut self, view: StorageView) {
+        self.interaction.storage_view = view;
+        self.interaction.selection_key = None;
+        self.interaction.scroll = 0;
+        self.interaction.search.clear();
+        self.interaction.storage_kind_filters.clear();
+        self.interaction.storage_state_filters.clear();
+    }
+
+    pub(super) fn toggle_projects(&mut self) -> Vec<AppAction> {
+        if self.interaction.tab != AppTab::Storage || self.interaction.detail_key.is_some() {
+            return Vec::new();
+        }
+        let view = match self.interaction.storage_view {
+            StorageView::Artifacts => StorageView::Projects,
+            _ => StorageView::Artifacts,
+        };
+        self.change_storage_view(view);
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
+    pub(super) fn open_project(&mut self, key: &str) {
+        let snapshot = self.snapshot();
+        if let Some(row) = snapshot.project_rows().iter().find(|row| row.key() == key) {
+            self.change_storage_view(StorageView::Project(row.path.to_owned()));
+        }
+    }
+}

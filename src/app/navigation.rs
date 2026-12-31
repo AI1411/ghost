@@ -3,6 +3,7 @@ use super::*;
 impl AppController {
     pub(super) fn switch_tab(&mut self, tab: AppTab) {
         self.interaction.tab = tab;
+        self.interaction.storage_view = StorageView::Artifacts;
         self.interaction.selected_category = None;
         self.interaction.storage_kind_filters.clear();
         self.interaction.storage_state_filters.clear();
@@ -569,8 +570,12 @@ impl AppController {
             let Some(selected) = selected else {
                 return Vec::new();
             };
-            self.interaction.detail_key = Some(selected);
-            self.interaction.detail_scroll = 0;
+            if self.interaction.storage_view == StorageView::Projects {
+                self.open_project(&selected);
+            } else {
+                self.interaction.detail_key = Some(selected);
+                self.interaction.detail_scroll = 0;
+            }
         } else {
             return Vec::new();
         }
@@ -596,6 +601,15 @@ impl AppController {
         if self.interaction.detail_key.take().is_some() {
             self.interaction.detail_scroll = 0;
             return vec![AppAction::Render(Box::new(self.snapshot()))];
+        }
+        if self.interaction.tab == AppTab::Storage {
+            if let StorageView::Project(path) = &self.interaction.storage_view {
+                let key = format!("project:{}", artifact_key(path));
+                self.change_storage_view(StorageView::Projects);
+                self.interaction.selection_key = Some(key);
+                self.align_selection_scroll();
+                return vec![AppAction::Render(Box::new(self.snapshot()))];
+            }
         }
         let should_restore = self
             .interaction

@@ -58,6 +58,7 @@ pub(crate) fn map_input(
         KeyCode::Char('p') => AppInput::JumpToPorts,
         KeyCode::Char('/') => AppInput::StartSearch,
         KeyCode::Char('f') => AppInput::ToggleFilterMode,
+        KeyCode::Char('g') => AppInput::ToggleProjects,
         KeyCode::Char('s') => AppInput::CycleSort,
         KeyCode::Char(' ') => AppInput::ToggleCleanupSelection,
         KeyCode::Char('i') => AppInput::ShowDiagnostics,

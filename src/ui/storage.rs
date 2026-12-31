@@ -38,7 +38,14 @@ pub(super) fn storage_text_lines(
             .collect::<Vec<_>>()
             .join("+")
     };
-    let filter = format!("{kind_filter}/{state_filter}");
+    let filter = if matches!(
+        snapshot.interaction.storage_view,
+        crate::app::StorageView::Project(_)
+    ) {
+        format!("project (Esc back) {kind_filter}/{state_filter}")
+    } else {
+        format!("{kind_filter}/{state_filter}")
+    };
     let filtered = snapshot.visible_artifacts();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
     let scroll = snapshot
@@ -67,7 +74,7 @@ pub(super) fn storage_text_lines(
             lines.push(format!("... {remaining} more (PageDown)"));
         }
         lines.push(format!(
-            "sort: {} - f filter - s sort - Space select - c review",
+            "sort: {} - f filter - s sort - Space select - c review - g projects",
             match snapshot.interaction.storage_sort {
                 crate::app::StorageSort::SizeDescending => "size desc",
                 crate::app::StorageSort::Oldest => "oldest",

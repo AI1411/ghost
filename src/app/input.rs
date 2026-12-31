@@ -102,6 +102,7 @@ impl AppController {
             }
             AppInput::ToggleFilterMode => self.handle_toggle_filter_mode(),
 
+            AppInput::ToggleProjects => self.toggle_projects(),
             AppInput::CycleSort => self.handle_cycle_sort(),
 
             AppInput::SearchChar(character) => self.handle_search_char(character),

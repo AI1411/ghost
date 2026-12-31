@@ -55,6 +55,7 @@ pub enum AppInput {
     StartSearch,
     ToggleFilterMode,
     CycleSort,
+    ToggleProjects,
     ToggleCleanupSelection,
     OpenCleanupReview,
     OpenProcessStopReview,
