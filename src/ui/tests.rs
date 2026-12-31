@@ -21,6 +21,7 @@ fn editing_header_tracks_each_tab_without_wrapping() {
         assert!(line.ends_with("日本▏  Enter apply · Esc cancel"));
         assert!(crate::display::cell_width(&line) <= 80);
         assert!(input(AppInput::Escape).ends_with("search: 3"));
+        assert_eq!(search_header(&app.snapshot().interaction, 20), "/3");
     }
 }
 

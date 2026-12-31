@@ -68,7 +68,11 @@ fn search_header(state: &crate::app::InteractionState, width: usize) -> String {
 
     let query = sanitize_text(state.active_search());
     if !state.search_editing {
-        return truncate_cells(&format!("ghost - {:?} - search: {query}", state.tab), width);
+        let header = format!("ghost - {:?} - search: {query}", state.tab);
+        if !query.is_empty() && cell_width(&header) > width {
+            return truncate_cells_middle(&format!("/{query}"), width);
+        }
+        return truncate_cells(&header, width);
     }
     let full = format!("ghost - {:?} - editing /", state.tab);
     let hint = "  Enter apply · Esc cancel";
