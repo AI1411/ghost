@@ -99,7 +99,11 @@ pub(super) fn ports_text_lines(
                 crate::app::PortSort::PidAscending => "pid asc",
             }
         ),
-        "BIND ADDRESS         PROCESS       PID  UPTIME TTY   SIGNAL".to_string(),
+        match width {
+            0..80 => " SCOPE BIND ADDRESS  PROCESS PID SIGNAL",
+            80..104 => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME SIGNAL",
+            _ => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME TTY   SIGNAL",
+        }.to_string(),
     ];
 
     if rows.is_empty() {
@@ -184,6 +188,7 @@ pub(super) fn listener_row(
     width: usize,
 ) -> String {
     let marker = if selected { "›" } else { " " };
+    let scope = crate::port_detail::bind_scope(listener.key.address);
     let endpoint = endpoint_display(listener);
     let process = listener
         .process_name
@@ -224,12 +229,12 @@ pub(super) fn listener_row(
         "—"
     };
     if width < 80 {
-        let endpoint_width = width.saturating_sub(32).max(10);
+        let endpoint_width = width.saturating_sub(38).max(13);
         let endpoint = truncate_cells_middle(&endpoint, endpoint_width);
         let process = truncate_cells(&process, 10);
         return truncate_cells(
             &format!(
-                "{marker} {endpoint} {process:<10} {:>5} {signal}",
+                "{marker}{scope:<5} {endpoint} {process:<10} {:>5} {signal}",
                 listener.key.pid
             ),
             width,
@@ -247,9 +252,13 @@ pub(super) fn listener_row(
         " {process} {:>5} {uptime:>6} {tty}{signal}",
         listener.key.pid
     );
-    let available = width.saturating_sub(1 + crate::display::cell_width(&columns));
+    let available = width.saturating_sub(7 + crate::display::cell_width(&columns));
     let endpoint = truncate_cells_middle(&endpoint, available);
-    truncate_cells(&format!("{marker}{endpoint:<21}{columns}"), width)
+    let pad = available.min(21);
+    truncate_cells(
+        &format!("{marker}{scope:<5} {endpoint:<pad$}{columns}"),
+        width,
+    )
 }
 
 fn endpoint_display(listener: &crate::domain::Listener) -> String {
