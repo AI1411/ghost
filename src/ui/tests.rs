@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn editing_header_tracks_each_tab_without_wrapping() {
+    use crate::app::{AppController, AppInput};
+    for tab in [AppTab::Overview, AppTab::Storage, AppTab::Ports] {
+        let mut app = AppController::new();
+        let mut input = |key| {
+            app.handle_input(key, 0, 24, 80);
+            search_header(&app.snapshot().interaction, 80)
+        };
+        input(AppInput::OpenTab(tab));
+        assert!(input(AppInput::StartSearch).contains("editing /▏"));
+        input(AppInput::SearchChar('3'));
+        assert!(input(AppInput::Enter).ends_with("search: 3"));
+        input(AppInput::StartSearch);
+        for c in "日本語".repeat(40).chars() {
+            input(AppInput::SearchChar(c));
+        }
+        let line = input(AppInput::SearchBackspace);
+        assert!(line.ends_with("日本▏  Enter apply · Esc cancel"));
+        assert!(crate::display::cell_width(&line) <= 80);
+        assert!(input(AppInput::Escape).ends_with("search: 3"));
+        assert_eq!(search_header(&app.snapshot().interaction, 20), "/3");
+    }
+}
+
+#[test]
 fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
     use crate::{
         app::AppController,
