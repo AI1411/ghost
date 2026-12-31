@@ -36,14 +36,15 @@ pub(crate) fn scan_plan(request: ScanRequest) -> io::Result<DiskWorkerPlan> {
     let scope = resolve_scope(&request, &cwd, &home);
     let mount_table = system_mount_table().ok().map(|report| report.table);
     let initial_issues = scope.rejected.iter().map(scope_issue).collect();
-    Ok(DiskWorkerPlan {
+    let plan = DiskWorkerPlan {
         roots: scope.roots,
         home,
         trash_paths: default_trash_paths(),
         cache_platform: CachePlatform::current(),
         mount_table,
         initial_issues,
-    })
+    };
+    Ok(plan)
 }
 
 pub fn run_with_port(request: ScanRequest, port: Option<u16>) -> io::Result<()> {
