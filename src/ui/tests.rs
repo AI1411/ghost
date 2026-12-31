@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn editing_header_tracks_each_tab_without_wrapping() {
+    use crate::app::{AppController, AppInput};
+    for tab in [AppTab::Overview, AppTab::Storage, AppTab::Ports] {
+        let mut app = AppController::new();
+        let mut input = |key| {
+            app.handle_input(key, 0, 24, 80);
+            search_header(&app.snapshot().interaction, 80)
+        };
+        input(AppInput::OpenTab(tab));
+        assert!(input(AppInput::StartSearch).contains("editing /▏"));
+        input(AppInput::SearchChar('3'));
+        assert!(input(AppInput::Enter).ends_with("search: 3"));
+        input(AppInput::StartSearch);
+        for c in "日本語".repeat(40).chars() {
+            input(AppInput::SearchChar(c));
+        }
+        let line = input(AppInput::SearchBackspace);
+        assert!(line.ends_with("日本▏  Enter apply · Esc cancel"));
+        assert!(crate::display::cell_width(&line) <= 80);
+        assert!(input(AppInput::Escape).ends_with("search: 3"));
+        assert_eq!(search_header(&app.snapshot().interaction, 20), "/3");
+    }
+}
+
+#[test]
 fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
     use crate::{
         app::AppController,
@@ -316,6 +341,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             selected_category: None,
             storage_kind_filters: Vec::new(),
             storage_state_filters: Vec::new(),
+            storage_view: crate::app::StorageView::Artifacts,
             storage_sort: crate::app::StorageSort::SizeDescending,
             port_sort: crate::app::PortSort::PortAscending,
             filter_modal: false,
@@ -462,4 +488,47 @@ fn selected_summary_uses_only_the_current_items_listeners() {
     assert!(flattened.contains("/repo/app/node_modules"));
     assert!(!second.contains('…'));
     assert!(!second.contains(":3000"));
+}
+
+#[test]
+fn compact_project_selection_shows_candidate_size_and_listeners() {
+    use crate::{
+        app::{AppController, AppInput},
+        disk_worker::DiskWorkerEvent,
+        domain::ArtifactKind,
+        ports_poll::PortsOutcome,
+    };
+    let mut app = AppController::new();
+    app.startup();
+    app.handle_disk_event(DiskWorkerEvent::Artifact {
+        generation: 1,
+        artifact: crate::test_support::artifact(
+            "/repo/node_modules",
+            ArtifactKind::Dependencies,
+            ByteCount::Exact(1024),
+            None,
+            Some("/repo"),
+        ),
+    });
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success {
+            listeners: vec![crate::test_support::listener(
+                3000,
+                1,
+                "start",
+                Some("/repo"),
+            )],
+        },
+        SystemTime::UNIX_EPOCH,
+    );
+    app.handle_input(AppInput::OpenTab(AppTab::Storage), 0, 24, 40);
+    app.handle_input(AppInput::ToggleProjects, 0, 24, 40);
+    let short = storage_text_lines(&app.snapshot(), 40, 8);
+    assert!(short[0].starts_with('>') && short[0].contains("/repo"));
+    let lines = storage_text_lines(&app.snapshot(), 40, 24);
+    assert!(lines.iter().any(|line| line.contains("/repo")));
+    assert!(lines
+        .iter()
+        .any(|line| line.contains("Candidates 1.0 KiB · TCP 3000")));
 }
