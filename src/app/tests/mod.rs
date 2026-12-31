@@ -727,6 +727,40 @@ fn p_with_one_related_listener_selects_it_and_escape_restores_storage() {
 }
 
 #[test]
+fn reverse_lookup_restores_exact_listener_and_nested_project() {
+    let target = listener(3000, Some("/repo/app"));
+    let mut app = app_with_related_artifact(vec![target.clone(), listener(3001, Some("/other"))]);
+    app.open_port(3001);
+    assert!(app
+        .handle_input(AppInput::JumpToPorts, 0, 24, 80)
+        .is_empty());
+    app.open_port(3000);
+    app.interaction.search = "3000".into();
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    let original = app.interaction.clone();
+    app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+    assert_eq!(app.interaction.tab, AppTab::Storage);
+    assert_eq!(app.current_storage_keys().len(), 1);
+    assert_eq!(app.interaction.exact_port, None);
+    app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+    assert_eq!(app.interaction.tab, AppTab::Ports);
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert!(matches!(
+        app.interaction.storage_view,
+        StorageView::Project { .. }
+    ));
+    app.handle_ports_result(
+        app.runtime.ports_request,
+        PortsOutcome::Success { listeners: vec![] },
+        T0,
+    );
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.interaction, original);
+    assert_eq!(app.missing_listener, Some(target));
+    assert!(app.selected_port_listener().is_none());
+}
+
+#[test]
 fn p_with_multiple_related_listeners_filters_ports() {
     let first = listener(3000, Some("/repo/app"));
     let mut second = listener(3001, Some("/repo/app"));

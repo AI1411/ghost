@@ -50,7 +50,7 @@ cargo build --release --locked
 | `f` | Storage の種類・状態フィルタを編集 |
 | `Shift+R` | Storage / Ports 一覧の検索・絞り込みを解除（並び順と整理対象は維持） |
 | `s` | Storage / Ports の並べ替えを切り替える |
-| `p` | Storage または Overview から関連する待受へ移動 |
+| `p` | Storage または Overview から関連する待受へ移動。Ports の一覧・詳細からは同じプロジェクトの生成物へ移動し、`Esc` で元の待受へ戻る |
 | `Space` | 整理対象の選択を切り替える |
 | `v` | Storage で絞り込み外も含めて選択済みだけを表示。`Space` で解除、`Esc` で元の一覧へ |
 | `c` | 選択した整理対象の確認画面を開く |
