@@ -100,7 +100,6 @@ pub(super) fn ports_text_lines(
             }
         ),
         match width {
-            0..52 => " SCOPE PORT     PID SIGNAL   PROCESS",
             52..80 => " SCOPE BIND ADDRESS     PID SIGNAL   PROCESS",
             80..104 => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME SIGNAL",
             _ => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME TTY   SIGNAL",
@@ -168,6 +167,11 @@ pub(super) fn ports_text_lines(
                 .is_some_and(|missing| listener_key(missing) == key)
             {
                 lines.push("selected: No longer listening".to_string());
+            } else if width < 80 {
+                lines.push(truncate_cells_middle(
+                    &format!("bind {}", endpoint_display(listener)),
+                    width,
+                ));
             } else if let Some(working_directory) = listener.working_directory.value.as_ref() {
                 lines.push(format!(
                     "working dir {}",
@@ -230,20 +234,18 @@ pub(super) fn listener_row(
         "—"
     };
     if width < 80 {
-        let endpoint = if width < 52 {
-            format!(":{}", listener.key.port)
-        } else {
-            truncate_cells_middle(&endpoint, width.saturating_sub(38).max(15))
-        };
-        let signal = if missing && width < 44 {
+        let signal = if missing && width < 52 {
             "GONE"
         } else {
             signal
         };
-        let row = format!(
-            "{marker}{scope:<5} {endpoint} {:>5} {signal} {process}",
-            listener.key.pid
-        );
+        let status = format!(" {:>5} {signal}", listener.key.pid);
+        let port = format!(":{}", listener.key.port);
+        let budget = width
+            .saturating_sub(8 + crate::display::cell_width(&status) + port.len())
+            .min(22);
+        let address = truncate_cells_middle(endpoint.trim_end_matches(&port), budget);
+        let row = format!("{marker}{scope:<5} {address}{port}{status} {process}");
         return truncate_cells(&row, width);
     }
     let mut process = truncate_cells_middle(&process, 12);

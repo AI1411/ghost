@@ -8,6 +8,9 @@ fn compact_bind_rows_keep_pid_port_and_status() {
             row.contains(":54321") && row.contains("98765 DETACHED"),
             "{row}"
         );
+        let mut other = listener.clone();
+        other.key.address = "127.0.0.2".parse().unwrap();
+        assert_ne!(row, listener_row(&other, true, false, width));
     }
 }
 
