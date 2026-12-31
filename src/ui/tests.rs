@@ -171,6 +171,43 @@ fn japanese_artifact_app() -> crate::app::AppController {
 }
 
 #[test]
+fn footer_tracks_modes_and_keeps_long_review_choices_visible() {
+    use crate::app::AppInput;
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut app = japanese_artifact_app();
+    let draw = |snapshot: &RenderSnapshot, width| {
+        let mut term = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        term.draw(|frame| render_app(frame, snapshot)).unwrap();
+        let buf = term.backend().buffer();
+        let row = |y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        (row(22), row(23))
+    };
+    assert!(draw(&app.snapshot(), 80).1.starts_with("Enter breakdown"));
+    app.handle_input(AppInput::OpenTab(AppTab::Storage), 0, 24, 80);
+    let mut live = app.snapshot();
+    live.artifacts = vec![presentation(true, 3000)];
+    assert!(draw(&live, 20).1.trim() == "p related ports");
+    assert!(!draw(&app.snapshot(), 80).1.contains("p related"));
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    assert!(draw(&app.snapshot(), 40).1.starts_with("Esc back"));
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert!(draw(&app.snapshot(), 80).1.contains("Space select"));
+    app.handle_input(AppInput::StartSearch, 0, 24, 80);
+    let (_, hints) = draw(&app.snapshot(), 80);
+    assert!(hints.contains("Esc cancel") && !hints.contains("Space"));
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+    app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+    let mut snapshot = app.snapshot();
+    let review = snapshot.interaction.cleanup_review.as_mut().unwrap();
+    let first = review.report.items[0].clone();
+    review.report.items.resize(30, first);
+    let (buttons, hints) = draw(&snapshot, 80);
+    assert!(buttons.contains("› Cancel") && buttons.contains("Move unavailable"));
+    assert!(hints.contains("c verify again") && !hints.contains("confirm"));
+}
+
+#[test]
 fn test_backend_renders_japanese_paths_at_reference_and_small_sizes() {
     use ratatui::{backend::TestBackend, Terminal};
 
