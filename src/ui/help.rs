@@ -10,6 +10,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  Esc close detail/help/diagnostics, clear search, or return".to_string(),
         "  r rescan storage and listeners".to_string(),
         "  / search; typing q or digits while editing enters text".to_string(),
+        "  g toggle projects in Storage; Enter items, Esc return".to_string(),
         "  f edit Storage kind/state filters".to_string(),
         "  Shift+R reset search and filters in Storage or Ports".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),

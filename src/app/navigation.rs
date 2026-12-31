@@ -3,6 +3,7 @@ use super::*;
 impl AppController {
     pub(super) fn switch_tab(&mut self, tab: AppTab) {
         self.interaction.tab = tab;
+        self.interaction.storage_view = StorageView::Artifacts;
         self.interaction.selected_category = None;
         self.interaction.storage_kind_filters.clear();
         self.interaction.storage_state_filters.clear();
@@ -117,17 +118,7 @@ impl AppController {
                     .collect()
             }
             AppTab::Storage => {
-                let visible = snapshot
-                    .artifacts
-                    .iter()
-                    .filter(|item| {
-                        artifact_passes_filters(
-                            item,
-                            &self.interaction.storage_kind_filters,
-                            &self.interaction.storage_state_filters,
-                        ) && artifact_matches_search(item, self.interaction.active_search())
-                    })
-                    .collect::<Vec<_>>();
+                let visible = snapshot.visible_artifacts();
                 let selected_key = self
                     .interaction
                     .detail_key
@@ -229,16 +220,17 @@ impl AppController {
     }
 
     pub(super) fn current_storage_keys(&self) -> Vec<String> {
-        self.snapshot()
-            .artifacts
-            .iter()
-            .filter(|item| {
-                artifact_passes_filters(
-                    item,
-                    &self.interaction.storage_kind_filters,
-                    &self.interaction.storage_state_filters,
-                ) && artifact_matches_search(item, self.interaction.active_search())
-            })
+        let snapshot = self.snapshot();
+        if self.interaction.storage_view == StorageView::Projects {
+            return snapshot
+                .project_rows()
+                .iter()
+                .map(|row| row.key())
+                .collect();
+        }
+        snapshot
+            .visible_artifacts()
+            .into_iter()
             .map(|item| artifact_key(&item.artifact.path))
             .collect()
     }
@@ -578,8 +570,12 @@ impl AppController {
             let Some(selected) = selected else {
                 return Vec::new();
             };
-            self.interaction.detail_key = Some(selected);
-            self.interaction.detail_scroll = 0;
+            if self.interaction.storage_view == StorageView::Projects {
+                self.open_project(&selected);
+            } else {
+                self.interaction.detail_key = Some(selected);
+                self.interaction.detail_scroll = 0;
+            }
         } else {
             return Vec::new();
         }
@@ -606,6 +602,24 @@ impl AppController {
             self.interaction.detail_scroll = 0;
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
+        if self.interaction.tab == AppTab::Storage {
+            if let StorageView::Project {
+                path,
+                query,
+                scroll,
+            } = self.interaction.storage_view.clone()
+            {
+                let key = format!("project:{}", artifact_key(&path));
+                self.change_storage_view(StorageView::Projects);
+                self.interaction.search = query;
+                let keys = self.current_storage_keys();
+                if let Some(index) = keys.iter().position(|visible| visible == &key) {
+                    self.interaction.selection_key = Some(key);
+                    self.interaction.scroll = scroll.min(index);
+                }
+                return vec![AppAction::Render(Box::new(self.snapshot()))];
+            }
+        }
         let should_restore = self
             .interaction
             .ports_return
@@ -616,6 +630,9 @@ impl AppController {
         if should_restore {
             if let Some(return_state) = self.interaction.ports_return.pop() {
                 self.interaction.tab = return_state.tab;
+                if return_state.tab == AppTab::Overview {
+                    self.interaction.storage_view = StorageView::Artifacts;
+                }
                 self.interaction.search = return_state.search;
                 self.interaction.selected_category = return_state.selected_category;
                 self.interaction.storage_kind_filters = return_state.storage_kind_filters;

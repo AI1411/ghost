@@ -3,6 +3,8 @@ mod events;
 mod input;
 mod navigation;
 mod process_stop_flow;
+mod projects;
+pub use projects::StorageView;
 mod search_filter;
 #[cfg(test)]
 mod tests;
@@ -54,6 +56,7 @@ pub enum AppInput {
     ResetFilters,
     ToggleFilterMode,
     CycleSort,
+    ToggleProjects,
     ToggleCleanupSelection,
     OpenCleanupReview,
     OpenProcessStopReview,
@@ -164,6 +167,7 @@ pub struct InteractionState {
     pub selected_category: Option<ArtifactKind>,
     pub storage_kind_filters: Vec<ArtifactKind>,
     pub storage_state_filters: Vec<StorageStateFilter>,
+    pub storage_view: StorageView,
     pub storage_sort: StorageSort,
     pub port_sort: PortSort,
     pub filter_modal: bool,
