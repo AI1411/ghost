@@ -75,6 +75,8 @@ impl AppController {
                                 )
                         })
                         .unwrap_or(1)
+                } else if self.interaction.storage_view == StorageView::Changes {
+                    snapshot.change_detail(key, viewport_width).len()
                 } else {
                     snapshot
                         .artifacts
@@ -222,11 +224,7 @@ impl AppController {
     pub(super) fn current_storage_keys(&self) -> Vec<String> {
         let snapshot = self.snapshot();
         if self.interaction.storage_view == StorageView::Changes {
-            return snapshot
-                .changes()
-                .iter()
-                .map(|row| format!("change:{}", artifact_key(row.path)))
-                .collect();
+            return snapshot.changes().iter().map(|row| row.key()).collect();
         }
         if self.interaction.storage_view == StorageView::Projects {
             return snapshot
@@ -577,9 +575,6 @@ impl AppController {
             let Some(selected) = selected else {
                 return Vec::new();
             };
-            if self.interaction.storage_view == StorageView::Changes {
-                return Vec::new();
-            }
             if self.interaction.storage_view == StorageView::Projects {
                 self.open_project(&selected);
             } else {

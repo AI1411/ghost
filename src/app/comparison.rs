@@ -42,6 +42,10 @@ pub(crate) struct Change<'a> {
 }
 
 impl Change<'_> {
+    pub fn key(&self) -> String {
+        format!("change:{}", super::artifact_key(self.path))
+    }
+
     pub fn delta(&self) -> Option<i128> {
         Some(i128::from(self.after.bytes()?) - i128::from(self.before.bytes()?))
     }
@@ -130,6 +134,29 @@ impl Baseline {
 }
 
 impl super::RenderSnapshot {
+    pub(crate) fn change_detail(&self, key: &str, width: usize) -> Vec<String> {
+        let Some(row) = self.changes().into_iter().find(|row| row.key() == key) else {
+            return vec!["Comparison unavailable".into()];
+        };
+        let mut lines = vec!["CHANGE DETAIL".to_string()];
+        lines.extend(crate::display::wrap_cells(
+            &sanitize_path_bytes(row.path),
+            width,
+        ));
+        for (label, sample) in [("Before", row.before), ("Now", row.after)] {
+            let size = match sample {
+                Sample::Absent => "absent".to_string(),
+                Sample::Unknown => "unknown".to_string(),
+                Sample::Measured(bytes) => crate::summary::format_byte_count(bytes),
+            };
+            lines.extend(crate::display::wrap_cells(
+                &format!("{label}: {size}"),
+                width,
+            ));
+        }
+        lines
+    }
+
     pub(crate) fn changes(&self) -> Vec<Change<'_>> {
         self.interaction
             .baseline

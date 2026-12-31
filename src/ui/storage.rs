@@ -148,14 +148,17 @@ fn storage_detail_view_lines(
             .iter()
             .find(|item| artifact_key(&item.artifact.path) == *key)
     });
-    let detail = item
-        .map(|item| storage_detail_lines(item, width))
-        .unwrap_or_else(|| {
-            vec![
-                "STORAGE DETAIL".to_string(),
-                "The selected artifact is no longer present.".to_string(),
-            ]
-        });
+    let detail = if snapshot.interaction.storage_view == crate::app::StorageView::Changes {
+        snapshot.change_detail(key.map(String::as_str).unwrap_or_default(), width)
+    } else {
+        item.map(|item| storage_detail_lines(item, width))
+            .unwrap_or_else(|| {
+                vec![
+                    "STORAGE DETAIL".to_string(),
+                    "The selected artifact is no longer present.".to_string(),
+                ]
+            })
+    };
     let capacity = detail_capacity(height);
     let max_scroll = detail.len().saturating_sub(capacity);
     let scroll = snapshot.interaction.detail_scroll.min(max_scroll);
@@ -418,8 +421,9 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
             Sample::Unknown => "?".into(),
         }
     }
-    let mut lines =
-        vec!["CHANGES - growth desc - r rescan - b reset baseline - B clear - d items".into()];
+    let mut lines = vec![
+        "CHANGES - growth desc - Enter detail - r rescan - b reset - B clear - d items".into(),
+    ];
     match snapshot.disk {
         DiskScanStatus::InProgress | DiskScanStatus::NotStarted => {
             lines.push("Waiting for scan completion".into());
@@ -452,9 +456,10 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
         .skip(start)
         .take(storage_list_capacity(height))
     {
-        let selected = state.selection_key.as_ref().map_or(index == 0, |key| {
-            key == &format!("change:{}", artifact_key(row.path))
-        });
+        let selected = state
+            .selection_key
+            .as_ref()
+            .map_or(index == 0, |key| key == &row.key());
         let marker = if selected { ">" } else { " " };
         let delta = row.delta().map_or_else(
             || "?".into(),
@@ -530,5 +535,17 @@ mod tests {
                 .unwrap();
             assert!(row.contains("NEW") && row.contains("+1.0 KiB"));
         }
+        app.handle_input(AppInput::SetBaseline, 0, 24, 40);
+        app.handle_input(AppInput::Rescan, 0, 24, 40);
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 3,
+            completion: DiskWorkerCompletion::Success,
+        });
+        app.handle_input(AppInput::Enter, 0, 24, 40);
+        let detail = storage_text_lines(&app.snapshot(), 40, 24).join("\n");
+        assert!(
+            detail.contains("/a/target") && detail.contains("Now: absent"),
+            "{detail}"
+        );
     }
 }
