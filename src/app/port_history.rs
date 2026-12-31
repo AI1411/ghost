@@ -21,8 +21,23 @@ impl History {
         at: SystemTime,
         log: &mut Arc<VecDeque<String>>,
     ) {
-        let PortsOutcome::Success { listeners } = outcome else {
-            return;
+        let (listeners, uncertain) = match outcome {
+            PortsOutcome::Success { listeners } => (listeners, BTreeSet::new()),
+            PortsOutcome::Partial { listeners, issues }
+                if cfg!(target_os = "linux") && !issues.is_empty() =>
+            {
+                // Linux reports incomplete TCP tables and unmatched socket inodes
+                // as system issues. A per-PID error need not hide other owners.
+                let mut pids = BTreeSet::new();
+                for issue in issues {
+                    let crate::domain::IssueSubject::Process(pid) = issue.subject else {
+                        return;
+                    };
+                    pids.insert(pid);
+                }
+                (listeners, pids)
+            }
+            _ => return,
         };
         let mut current = BTreeMap::<SocketAddr, Owners>::new();
         for row in listeners {
@@ -45,6 +60,15 @@ impl History {
                 .insert((key.pid, key.start_token.clone()));
         }
         if let Some(previous) = self.previous.as_ref() {
+            if !uncertain.is_empty() {
+                for (addr, owners) in previous {
+                    for owner in owners {
+                        if uncertain.contains(&owner.0) {
+                            current.entry(*addr).or_default().insert(owner.clone());
+                        }
+                    }
+                }
+            }
             let empty = Owners::new();
             let time = chrono::DateTime::<chrono::Utc>::from(at);
             for addr in previous
@@ -83,6 +107,35 @@ impl History {
 mod tests {
     use super::*;
     use crate::test_support::listener;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn unrelated_process_errors_do_not_mask_changes() {
+        use crate::domain::{IssueCause, IssueDetail, IssueSource, IssueSubject};
+        let mut history = History::default();
+        let mut log = Arc::default();
+        let mut observe = |listeners| {
+            history.observe(
+                &PortsOutcome::Partial {
+                    listeners,
+                    issues: vec![IssueDetail {
+                        source: IssueSource::Ports,
+                        operation: "read fd directory".into(),
+                        subject: IssueSubject::Process(42),
+                        cause: IssueCause::PermissionDenied,
+                        impact: String::new(),
+                    }],
+                },
+                SystemTime::UNIX_EPOCH,
+                &mut log,
+            )
+        };
+        observe(vec![listener(3000, 42, "a", None)]);
+        observe(vec![listener(3001, 43, "b", None)]);
+        observe(vec![]);
+        assert_eq!(log.len(), 2);
+        assert!(log[0].contains("STOP PID 43") && log[1].contains("START PID 43"));
+    }
 
     #[test]
     fn compares_only_complete_current_polls_and_bounds_the_log() {
