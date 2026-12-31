@@ -314,6 +314,35 @@ fn home_end_scroll_details_and_handle_a_single_port() {
 }
 
 #[test]
+fn storage_pages_use_the_visible_row_count_after_wrapping() {
+    let mut app = AppController::new();
+    app.startup();
+    let items = (0..40)
+        .map(|n| {
+            artifact(
+                &format!("/repo/{}/project-{n:02}/target", "long".repeat(20)),
+                None,
+                ByteCount::Exact(n),
+                0,
+            )
+        })
+        .collect();
+    add_artifacts_and_complete(&mut app, items);
+    app.switch_tab(AppTab::Storage);
+    let keys = app.current_storage_keys();
+    let (_, page) = crate::ui::storage_list_layout(&app.snapshot(), 40, 24);
+    assert!(page < storage_list_capacity(24));
+    for (input, index) in [
+        (AppInput::PageDown, page),
+        (AppInput::PageDown, 2 * page),
+        (AppInput::PageUp, page),
+    ] {
+        app.handle_input(input, 0, 24, 40);
+        assert_eq!(app.interaction.selection_key.as_ref(), Some(&keys[index]));
+    }
+}
+
+#[test]
 fn storage_and_ports_lists_can_scroll_to_later_rows() {
     let mut app = AppController::new();
     app.startup();
