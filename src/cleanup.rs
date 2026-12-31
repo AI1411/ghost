@@ -23,6 +23,7 @@ pub struct FileIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleanupSelection {
+    pub protected: bool,
     pub path: PathBuf,
     pub parent: Option<PathBuf>,
     pub artifact_identity: Option<FileIdentity>,
@@ -43,6 +44,7 @@ pub enum CleanupDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CleanupHoldReason {
+    Protected,
     Missing(PathBuf),
     Symlink(PathBuf),
     Inaccessible {
@@ -278,6 +280,9 @@ fn verify_cleanup_decision(
     ports: &Observation<Vec<Listener>>,
     mount_table: Option<&MountTable>,
 ) -> CleanupDecision {
+    if selection.protected {
+        return hold(CleanupHoldReason::Protected);
+    }
     match inspect_link_free(&selection.path) {
         LinkInspection::Clear => {}
         LinkInspection::Symlink(path) => return hold(CleanupHoldReason::Symlink(path)),
@@ -411,6 +416,9 @@ fn parent_writable(path: &Path) -> bool {
 }
 
 pub fn cleanup_candidate(artifact: &Artifact) -> bool {
+    if artifact.cleanup_protected {
+        return false;
+    }
     if artifact.project_boundary.as_deref() == Some(artifact.path.as_path()) {
         return false;
     }
@@ -427,6 +435,7 @@ pub fn cleanup_candidate(artifact: &Artifact) -> bool {
 pub fn capture_selection(artifact: &Artifact, selected_at: SystemTime) -> CleanupSelection {
     let parent = artifact.path.parent().map(Path::to_path_buf);
     CleanupSelection {
+        protected: artifact.cleanup_protected,
         artifact_identity: file_identity(&artifact.path),
         parent_identity: parent.as_deref().and_then(file_identity),
         parent,
@@ -497,6 +506,7 @@ mod tests {
             size: ByteCount::ZERO,
             latest_modified: Measurement::unknown(),
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: None,
         }
     }
@@ -518,6 +528,7 @@ mod tests {
                 completeness: Completeness::Complete,
             },
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: artifact_path.parent().map(Path::to_path_buf),
         };
         let selected_at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100);
@@ -573,6 +584,7 @@ mod tests {
                 size: ByteCount::Exact(1),
                 latest_modified: Measurement::unknown(),
                 shared_files: false,
+                cleanup_protected: false,
                 project_boundary: Some(self.project.clone()),
             }
         }
@@ -788,6 +800,7 @@ mod tests {
             size: ByteCount::Exact(1),
             latest_modified: Measurement::unknown(),
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: None,
         };
         let selection = capture_selection(&artifact, SystemTime::UNIX_EPOCH);

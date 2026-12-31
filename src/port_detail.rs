@@ -191,6 +191,7 @@ mod tests {
                 size: ByteCount::Exact(100),
                 latest_modified: Measurement::complete(UNIX_EPOCH + Duration::from_secs(1)),
                 shared_files: false,
+                cleanup_protected: false,
                 project_boundary: Some(PathBuf::from(boundary)),
             },
             live: true,

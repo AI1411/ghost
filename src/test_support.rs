@@ -22,6 +22,7 @@ pub(crate) fn artifact(
             None => Measurement::unknown(),
         },
         shared_files: false,
+        cleanup_protected: false,
         project_boundary: boundary.map(PathBuf::from),
     }
 }

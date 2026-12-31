@@ -36,6 +36,7 @@ fn artifact(path: &str, boundary: Option<&str>, modified: Option<SystemTime>) ->
             .map(measurement)
             .unwrap_or_else(Measurement::unknown),
         shared_files: false,
+        cleanup_protected: false,
         project_boundary: boundary.map(PathBuf::from),
     }
 }

@@ -429,6 +429,7 @@ fn run_disk_worker(
             size: measured.size,
             latest_modified: measured.latest_modified,
             shared_files: measured.shared_files,
+            cleanup_protected: plan.excludes.overlaps(&candidate.path),
             project_boundary: candidate.path.parent().and_then(|parent| {
                 match boundary_finder.find(parent, plan.mount_table.as_ref()) {
                     BoundaryOutcome::Found(boundary) => Some(boundary),
@@ -581,6 +582,54 @@ mod tests {
             }
         }
         artifacts
+    }
+
+    #[test]
+    fn exclusions_apply_to_explicit_roots_caches_and_artifact_interiors_on_rescan() {
+        use std::os::unix::fs::MetadataExt;
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        let root = plan.home.join("node-a/node_modules");
+        let cache = plan.home.join(".gradle/caches");
+        std::fs::create_dir_all(&cache).unwrap();
+        plan.roots.push(ScanRoot {
+            path: cache,
+            explicit: true,
+        });
+        std::fs::write(root.join("package/index.js"), vec![1; 65536]).unwrap();
+        std::fs::write(root.join("package2"), "keep").unwrap();
+        plan.excludes = crate::scope::PathSet::new(
+            &[
+                "node-b".into(),
+                "./node-a/node_modules/package".into(),
+                ".gradle".into(),
+            ],
+            &plan.home,
+        );
+        for generation in [1, 2] {
+            let worker = spawn_disk_worker(generation, plan.clone(), 16);
+            let mut count = 0;
+            while let Some(event) = worker.queue.pop() {
+                if let DiskWorkerEvent::Artifact { artifact, .. } = event {
+                    count += 1;
+                    assert_eq!(artifact.path, root);
+                    assert_eq!(
+                        artifact.size,
+                        ByteCount::Exact(
+                            (root.metadata().unwrap().blocks()
+                                + root.join("package2").metadata().unwrap().blocks())
+                                * 512
+                        )
+                    );
+                    assert!(!crate::cleanup::cleanup_candidate(&artifact));
+                    let selected =
+                        crate::cleanup::capture_selection(&artifact, std::time::UNIX_EPOCH);
+                    assert!(selected.protected);
+                }
+            }
+            worker.join();
+            assert_eq!(count, 1);
+        }
     }
 
     #[test]

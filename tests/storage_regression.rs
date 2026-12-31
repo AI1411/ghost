@@ -185,6 +185,7 @@ fn scan_fixture(request: &ScanRequest, cwd: &Path, home: &Path) -> Vec<Artifact>
                 size: measured.size,
                 latest_modified: measured.latest_modified,
                 shared_files: measured.shared_files,
+                cleanup_protected: false,
                 project_boundary: None,
             }
         })

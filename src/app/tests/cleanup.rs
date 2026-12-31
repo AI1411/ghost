@@ -219,6 +219,7 @@ fn cleanup_fixture(size: ByteCount) -> CleanupFixture {
         size,
         latest_modified: Measurement::complete(T0),
         shared_files: false,
+        cleanup_protected: false,
         project_boundary: Some(project.clone()),
     };
     CleanupFixture {

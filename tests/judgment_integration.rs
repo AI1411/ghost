@@ -34,6 +34,7 @@ fn artifact() -> Artifact {
         size: ByteCount::Exact(LARGE_THRESHOLD_BYTES),
         latest_modified: measurement(now() - Duration::from_secs(OLD_THRESHOLD_SECONDS)),
         shared_files: false,
+        cleanup_protected: false,
         project_boundary: Some(PathBuf::from("/repo/same")),
     }
 }

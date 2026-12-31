@@ -353,6 +353,7 @@ mod tests {
             size: crate::domain::ByteCount::Exact(1),
             latest_modified: crate::domain::Measurement::unknown(),
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: Some(project.clone()),
         };
         let selection =

@@ -46,6 +46,7 @@ impl AppController {
                                 .find(|artifact| artifact.path == selection.path)
                             {
                                 selection.size_at_selection = artifact.size;
+                                selection.protected |= artifact.cleanup_protected;
                                 selection.latest_modified_at_selection =
                                     artifact.latest_modified.clone();
                             }

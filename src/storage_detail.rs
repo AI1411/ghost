@@ -15,6 +15,13 @@ pub fn storage_detail_lines(item: &ArtifactPresentation, width: usize) -> Vec<St
     let artifact = &item.artifact;
     let mut lines = Vec::new();
     push_detail_line(&mut lines, "STORAGE DETAIL", width);
+    if artifact.cleanup_protected {
+        push_detail_line(
+            &mut lines,
+            "PROTECTED: cleanup disabled by scan settings",
+            width,
+        );
+    }
     push_detail_line(
         &mut lines,
         &format!("Path: {}", sanitize_path_bytes(&artifact.path)),
@@ -214,6 +221,7 @@ mod tests {
             size,
             latest_modified: Measurement::complete(UNIX_EPOCH),
             shared_files: true,
+            cleanup_protected: false,
             project_boundary: Some(PathBuf::from("/repo/長い-project")),
         };
         ArtifactPresentation {
