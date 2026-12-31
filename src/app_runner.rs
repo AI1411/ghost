@@ -38,6 +38,7 @@ pub(crate) fn scan_plan(request: ScanRequest) -> io::Result<DiskWorkerPlan> {
     let initial_issues = scope.rejected.iter().map(scope_issue).collect();
     let plan = DiskWorkerPlan {
         excludes: crate::scope::PathSet::new(&request.excludes, &cwd),
+        protected: crate::scope::PathSet::new(&request.protected, &cwd),
         roots: scope.roots,
         home,
         trash_paths: default_trash_paths(),

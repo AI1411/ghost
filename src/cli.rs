@@ -37,6 +37,9 @@ pub struct ScanCommand {
     /// Skip this path and its descendants. Repeat for multiple paths.
     #[arg(long = "exclude", value_name = "PATH")]
     pub excludes: Vec<PathBuf>,
+    /// Measure this project but prevent cleanup in it. Repeat for multiple projects.
+    #[arg(long = "protect", value_name = "PATH")]
+    pub protected: Vec<PathBuf>,
     /// Directories to scan instead of the current user's home.
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
@@ -53,6 +56,7 @@ pub enum ScanOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRequest {
+    pub protected: Vec<PathBuf>,
     pub excludes: Vec<PathBuf>,
     pub origin: ScanOrigin,
     pub paths: Vec<PathBuf>,
@@ -89,6 +93,10 @@ impl Cli {
             _ => vec![],
         };
         ScanRequest {
+            protected: match &self.command {
+                Some(Command::Scan(command)) => command.protected.clone(),
+                _ => vec![],
+            },
             origin,
             paths,
             excludes,

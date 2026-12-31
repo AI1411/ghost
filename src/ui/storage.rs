@@ -443,7 +443,9 @@ pub(super) fn cleanup_selection_mark(
     item: &ArtifactPresentation,
     snapshot: &RenderSnapshot,
 ) -> &'static str {
-    if snapshot
+    if item.artifact.cleanup_protected {
+        "[P]"
+    } else if snapshot
         .interaction
         .cleanup_selections
         .iter()

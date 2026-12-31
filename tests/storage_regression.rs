@@ -253,6 +253,7 @@ fn artifact_paths(artifacts: &[Artifact]) -> Vec<PathBuf> {
 fn request_default() -> ScanRequest {
     ScanRequest {
         excludes: vec![],
+        protected: vec![],
         origin: ScanOrigin::DefaultHome,
         paths: Vec::new(),
     }
@@ -349,11 +350,13 @@ fn explicit_hidden_roots_differ_from_default_and_order_is_deterministic() {
     let project = fixture.home.join("project-node");
     let forward = ScanRequest {
         excludes: vec![],
+        protected: vec![],
         origin: ScanOrigin::ExplicitPaths,
         paths: vec![hidden.clone(), project.clone()],
     };
     let reverse = ScanRequest {
         excludes: vec![],
+        protected: vec![],
         origin: ScanOrigin::ExplicitPaths,
         paths: vec![project, hidden],
     };
@@ -380,6 +383,7 @@ fn artifact_itself_as_explicit_root_is_detected_once() {
     let artifact_root = fixture.home.join("project-node/node_modules");
     let request = ScanRequest {
         excludes: vec![],
+        protected: vec![],
         origin: ScanOrigin::ExplicitPaths,
         paths: vec![artifact_root.clone()],
     };

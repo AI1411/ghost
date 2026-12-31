@@ -192,6 +192,7 @@ fn event_generation(event: &DiskWorkerEvent) -> u64 {
 
 #[derive(Debug, Clone)]
 pub struct DiskWorkerPlan {
+    pub protected: crate::scope::PathSet,
     pub excludes: crate::scope::PathSet,
     pub roots: Vec<ScanRoot>,
     pub home: PathBuf,
@@ -430,7 +431,8 @@ fn run_disk_worker(
             latest_modified: measured.latest_modified,
             directories: measured.directories.into(),
             shared_files: measured.shared_files,
-            cleanup_protected: plan.excludes.overlaps(&candidate.path),
+            cleanup_protected: plan.excludes.overlaps(&candidate.path)
+                || plan.protected.overlaps(&candidate.path),
             project_boundary: candidate.path.parent().and_then(|parent| {
                 match boundary_finder.find(parent, plan.mount_table.as_ref()) {
                     BoundaryOutcome::Found(boundary) => Some(boundary),
@@ -558,6 +560,7 @@ mod tests {
 
         fn plan(&self) -> DiskWorkerPlan {
             DiskWorkerPlan {
+                protected: Default::default(),
                 excludes: Default::default(),
                 roots: vec![ScanRoot {
                     path: self.home.clone(),
@@ -584,6 +587,40 @@ mod tests {
             }
         }
         artifacts
+    }
+
+    #[test]
+    fn protect_is_path_scoped_and_keeps_artifacts_visible() {
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        for dir in ["one/demo", "two/demo"] {
+            let project = plan.home.join(dir);
+            std::fs::create_dir_all(project.join("node_modules")).unwrap();
+            std::fs::write(project.join("package.json"), "{}").unwrap();
+        }
+        let request = crate::cli::Cli::parse_from([
+            "ghost",
+            "scan",
+            "--protect",
+            "one/demo",
+            "--protect",
+            "./node-a",
+        ])
+        .scan_request();
+        plan.protected = crate::scope::PathSet::new(&request.protected, &plan.home);
+        let worker = spawn_disk_worker(1, plan, 16);
+        let mut count = 0;
+        while let Some(event) = worker.queue.pop() {
+            if let DiskWorkerEvent::Artifact { artifact, .. } = event {
+                count += 1;
+                let expected = artifact.path.starts_with(fixture.home.join("one/demo"))
+                    || artifact.path.starts_with(fixture.home.join("node-a"));
+                assert_eq!(artifact.cleanup_protected, expected);
+                assert_eq!(crate::cleanup::cleanup_candidate(&artifact), !expected);
+            }
+        }
+        worker.join();
+        assert_eq!(count, 4);
     }
 
     #[test]
