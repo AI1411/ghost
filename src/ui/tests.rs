@@ -6,6 +6,7 @@ fn bind_scope_in_list_and_detail() {
         ("::1", "LOCAL"),
         ("::ffff:127.0.0.1", "LOCAL"),
         ("0.0.0.0", "ALL"),
+        ("::ffff:0.0.0.0", "ALL"),
         ("::", "ALL"),
         ("192.0.2.1", "IP"),
         ("2001:db8::1", "IP"),

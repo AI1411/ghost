@@ -11,9 +11,10 @@ use crate::{
 };
 
 pub(crate) fn bind_scope(address: std::net::IpAddr) -> &'static str {
+    let address = address.to_canonical();
     if address.is_unspecified() {
         "ALL"
-    } else if address.to_canonical().is_loopback() {
+    } else if address.is_loopback() {
         "LOCAL"
     } else {
         "IP"
