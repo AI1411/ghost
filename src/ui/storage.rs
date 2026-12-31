@@ -1,18 +1,75 @@
 use super::*;
 
+fn selected_lines(
+    snapshot: &RenderSnapshot,
+    cursor: usize,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    let selections = &snapshot.interaction.cleanup_selections;
+    if selections.is_empty() {
+        return vec!["No selections · Esc back".into()];
+    }
+    let cursor = cursor.min(selections.len() - 1);
+    let capacity = storage_list_capacity(height);
+    let start = (cursor + 1).saturating_sub(capacity);
+    let mut lines = vec![format!(
+        "SELECTED ONLY  {}/{} · Space unselect · c review · Esc back",
+        cursor + 1,
+        selections.len()
+    )];
+    for (index, item) in selections.iter().enumerate().skip(start).take(capacity) {
+        let marker = if index == cursor { ">" } else { " " };
+        let size = format_byte_count(item.size_at_selection);
+        let path =
+            truncate_cells_middle(&sanitize_path_bytes(&item.path), width.saturating_sub(18));
+        lines.push(truncate_cells(
+            &format!("{marker} [x] {size:>10} {path}"),
+            width,
+        ));
+    }
+    let item = &selections[cursor];
+    if !snapshot
+        .artifacts
+        .iter()
+        .any(|row| row.artifact.path == item.path)
+    {
+        lines.push("Not seen in current scan · showing last known size".into());
+    }
+    lines.extend(wrap_cells(&sanitize_path_bytes(&item.path), width.max(1)));
+    lines
+}
+
 pub(super) fn storage_text_lines(
     snapshot: &RenderSnapshot,
     width: usize,
     height: usize,
 ) -> Vec<String> {
+    if let Some(cursor) = snapshot.interaction.selected_cursor {
+        return selected_lines(snapshot, cursor, width, height);
+    }
     if snapshot.interaction.detail_key.is_some() {
         return storage_detail_view_lines(snapshot, width, height);
     }
+    storage_list_layout(snapshot, width, height).0
+}
+
+pub(crate) fn storage_list_layout(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> (Vec<String>, usize) {
     if snapshot.interaction.storage_view == crate::app::StorageView::Projects {
-        return project_lines(snapshot, width, height);
+        return (
+            project_lines(snapshot, width, height),
+            storage_list_capacity(height),
+        );
     }
     if snapshot.interaction.storage_view == crate::app::StorageView::Changes {
-        return comparison_lines(snapshot, width, height);
+        return (
+            comparison_lines(snapshot, width, height),
+            storage_list_capacity(height),
+        );
     }
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
@@ -51,18 +108,35 @@ pub(super) fn storage_text_lines(
     };
     let filtered = snapshot.visible_artifacts();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
-    let scroll = snapshot
-        .interaction
-        .scroll
-        .min(filtered.len().saturating_sub(1));
+    let selections = &snapshot.interaction.cleanup_selections;
+    let summary = if selections.is_empty() {
+        "0 selected".to_string()
+    } else {
+        let paths: HashSet<_> = filtered.iter().map(|row| &row.artifact.path).collect();
+        let hidden = selections
+            .iter()
+            .filter(|item| !paths.contains(&item.path))
+            .count();
+        format!("{} selected · {hidden} hidden · v view", selections.len())
+    };
     let (selected_key, selection_missing) =
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
+    let selected_index = selected_key.as_ref().and_then(|key| {
+        filtered
+            .iter()
+            .position(|item| artifact_key(&item.artifact.path) == *key)
+    });
     let build_lines = |capacity: usize| {
-        let mut lines = vec![format!(
-            "STORAGE - {filter} - {} items, {} - {} selected",
+        let scroll = shared::list_start(
+            snapshot.interaction.scroll,
+            selected_index,
             filtered.len(),
-            format_byte_count(filtered_total),
-            snapshot.interaction.cleanup_selections.len()
+            capacity,
+        );
+        let mut lines = vec![format!(
+            "STORAGE - {summary} - {filter} - {} items, {}",
+            filtered.len(),
+            format_byte_count(filtered_total)
         )];
         lines.extend(filtered.iter().skip(scroll).take(capacity).map(|item| {
             artifact_line(
@@ -129,11 +203,20 @@ pub(super) fn storage_text_lines(
     let max_capacity = storage_list_capacity(height).min(filtered.len()).max(1);
     for capacity in (1..=max_capacity).rev() {
         let lines = build_lines(capacity);
-        if lines.len() <= available_rows {
-            return lines;
+        let rows = 1 + lines
+            .iter()
+            .skip(1)
+            .map(|line| {
+                crate::display::cell_width(line)
+                    .div_ceil(width.max(1))
+                    .max(1)
+            })
+            .sum::<usize>();
+        if rows <= available_rows {
+            return (lines, capacity);
         }
     }
-    build_lines(1)
+    (build_lines(1), 1)
 }
 
 fn storage_detail_view_lines(
@@ -354,11 +437,12 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         lines.push("No matching projects".into());
     }
     let complete = matches!(&snapshot.ports, Observation::Success {value, ..} if value.iter().all(|listener| listener.project_boundary.is_some()));
-    for row in rows
-        .iter()
-        .skip(state.scroll.min(rows.len().saturating_sub(1)))
-        .take(storage_list_capacity(height))
-    {
+    let index = selected
+        .as_ref()
+        .and_then(|key| rows.iter().position(|row| row.key() == *key));
+    let capacity = storage_list_capacity(height);
+    let start = shared::list_start(state.scroll, index, rows.len(), capacity);
+    for row in rows.iter().skip(start).take(capacity) {
         let marker = if Some(row.key()) == selected {
             ">"
         } else {

@@ -146,6 +146,12 @@ impl AppController {
                 observed_at,
             },
         );
+        if self.interaction.exact_port.is_some()
+            && self.interaction.selection_key.is_none()
+            && !self.interaction.search_editing
+        {
+            self.interaction.selection_key = self.current_port_keys().first().cloned();
+        }
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }
 

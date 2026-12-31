@@ -31,6 +31,8 @@ cargo build --release --locked
 ./target/release/ghost scan ~/dev ~/work
 ```
 
+`ghost port 3000` で自分の TCP 待受をポート番号（1〜65535）の完全一致で絞り込んだ Ports 画面を開きます。ディスク計測は並行して進みます。定期更新でも条件を保持し、一覧で `Esc` を押すと全ポートに戻ります。
+
 端末（TTY）がない環境では TUI を起動せず、ヘルプを表示します。管理者権限は不要です。
 
 ## 操作
@@ -39,6 +41,7 @@ cargo build --release --locked
 | --- | --- |
 | `1` / `2` / `3` / `Tab` | Overview / Storage / Ports を開く |
 | `↑` / `↓` / `PageUp` / `PageDown` | 選択や詳細を移動 |
+| `Home` / `End` | 一覧・検索結果や詳細・ヘルプ・診断の先頭／末尾へ移動（対応端末では `Fn+←` / `Fn+→`） |
 | `Enter` | 詳細を開く、検索やフィルタを確定 |
 | `/` | パス・種別・プロセス名・PID・ポートを検索 |
 | `b` / `B` | Storage で計測完了後に全生成物の比較基準を設定・更新 / 解除。基準は終了時に破棄 |
@@ -48,6 +51,7 @@ cargo build --release --locked
 | `s` | Storage / Ports の並べ替えを切り替える |
 | `p` | Storage または Overview から関連する待受へ移動 |
 | `Space` | 整理対象の選択を切り替える |
+| `v` | Storage で絞り込み外も含めて選択済みだけを表示。`Space` で解除、`Esc` で元の一覧へ |
 | `c` | 選択した整理対象の確認画面を開く |
 | `x` | 選択した待受プロセスの終了確認を開く |
 | `r` | ディスクと待受を再スキャン |

@@ -1,6 +1,38 @@
 use super::*;
 
 impl AppController {
+    pub(super) fn handle_selected_input(
+        &mut self,
+        input: AppInput,
+        cursor: usize,
+        height: usize,
+    ) -> Vec<AppAction> {
+        let selections = &mut self.interaction.cleanup_selections;
+        let last = selections.len().saturating_sub(1);
+        let cursor = cursor.min(last);
+        self.interaction.selected_cursor = match input {
+            AppInput::MoveUp => Some(cursor.saturating_sub(1)),
+            AppInput::MoveDown => Some((cursor + 1).min(last)),
+            AppInput::PageUp => Some(cursor.saturating_sub(storage_list_capacity(height))),
+            AppInput::PageDown => Some(
+                cursor
+                    .saturating_add(storage_list_capacity(height))
+                    .min(last),
+            ),
+            AppInput::Home => Some(0),
+            AppInput::End => Some(last),
+            AppInput::ToggleCleanupSelection if !selections.is_empty() => {
+                selections.remove(cursor);
+                Some(cursor.min(selections.len().saturating_sub(1)))
+            }
+            AppInput::ShowSelected | AppInput::Escape => None,
+            AppInput::OpenCleanupReview => return self.open_cleanup_review(),
+            AppInput::Resize => Some(cursor),
+            _ => return Vec::new(),
+        };
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
     pub(super) fn verify_cleanup(&self) -> CleanupVerificationReport {
         verify_cleanup_selections(
             &self.interaction.cleanup_selections,

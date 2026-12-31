@@ -1,7 +1,7 @@
 use std::io::IsTerminal;
 
 use clap::{CommandFactory, Parser};
-use ghost::cli::{Cli, LaunchPlan};
+use ghost::cli::{Cli, Command, LaunchPlan};
 
 fn main() {
     let cli = Cli::parse();
@@ -14,7 +14,11 @@ fn main() {
             println!("{}", Cli::command().render_long_help());
         }
         LaunchPlan::Run(request) => {
-            if let Err(error) = ghost::app_runner::run_app(request) {
+            let port = match cli.command {
+                Some(Command::Port { port }) => Some(port),
+                _ => None,
+            };
+            if let Err(error) = ghost::app_runner::run_with_port(request, port) {
                 eprintln!("ghost failed: {error}");
                 std::process::exit(1);
             }

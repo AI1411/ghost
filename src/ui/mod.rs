@@ -12,6 +12,7 @@ mod tests;
 pub use cleanup_review::cleanup_review_text_lines;
 pub use diagnostics::diagnostic_text_lines;
 pub use help::help_text_lines;
+pub(crate) use help::wrapped_help;
 use overview::overview_text_lines;
 #[cfg(test)]
 use overview::share_display;
@@ -20,6 +21,7 @@ use ports::listener_row;
 use ports::ports_text_lines;
 pub use process_stop_review::process_stop_review_text_lines;
 use shared::{absolute_time, format_elapsed};
+pub(crate) use storage::storage_list_layout;
 use storage::storage_text_lines;
 #[cfg(test)]
 use storage::{
@@ -146,7 +148,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     } else if snapshot.interaction.diagnostics_open {
         lines = diagnostic_text_lines(snapshot, width);
     } else if snapshot.interaction.help_open {
-        lines = help_text_lines();
+        lines = wrapped_help(width);
     }
     if snapshot.interaction.process_stop_review.is_some()
         || snapshot.interaction.cleanup_review.is_some()
@@ -159,6 +161,18 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
             .into_iter()
             .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
             .collect();
+    } else if snapshot.interaction.detail_key.is_none() {
+        let header_rows = match snapshot.interaction.tab {
+            AppTab::Storage => 1,
+            AppTab::Ports => 4,
+            AppTab::Overview if !snapshot.interaction.active_search().is_empty() => 2,
+            AppTab::Overview => 0,
+        };
+        for line in lines.iter_mut().take(4 + header_rows) {
+            if crate::display::cell_width(line) > width {
+                *line = truncate_cells(line, width);
+            }
+        }
     }
     frame.render_widget(
         Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())

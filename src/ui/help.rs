@@ -1,3 +1,10 @@
+pub(crate) fn wrapped_help(width: usize) -> Vec<String> {
+    help_text_lines()
+        .iter()
+        .flat_map(|line| crate::display::wrap_cells(line, width))
+        .collect()
+}
+
 pub fn help_text_lines() -> Vec<String> {
     vec![
         "HELP".to_string(),
@@ -6,6 +13,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  q / Ctrl-C quit".to_string(),
         "  Tab or 1/2/3 move between Overview, Storage, and Ports".to_string(),
         "  Up/Down/PgUp/PgDn move selection or scroll details".to_string(),
+        "  Home/End first/last result or top/bottom of text".to_string(),
         "  Enter open detail or commit search".to_string(),
         "  Esc close detail/help/diagnostics, clear search, or return".to_string(),
         "  r rescan storage and listeners".to_string(),
@@ -15,6 +23,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  f edit Storage kind/state filters".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
         "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
+        "  v view all selected items; Space unselect, Esc return to list".to_string(),
         "  c review selected cleanup targets; Cancel is selected first".to_string(),
         "  x review stopping the selected listener; Cancel is selected first".to_string(),
         "  p jump from an artifact to its related listeners".to_string(),

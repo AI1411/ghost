@@ -27,6 +27,11 @@ pub(crate) fn map_input(
             _ => AppInput::Other,
         };
     }
+    match code {
+        KeyCode::Home => return AppInput::Home,
+        KeyCode::End => return AppInput::End,
+        _ => {}
+    }
     if overlay_open {
         return match code {
             KeyCode::Char('q') => AppInput::Quit,
@@ -64,6 +69,7 @@ pub(crate) fn map_input(
         KeyCode::Char('g') => AppInput::ToggleProjects,
         KeyCode::Char('s') => AppInput::CycleSort,
         KeyCode::Char(' ') => AppInput::ToggleCleanupSelection,
+        KeyCode::Char('v') => AppInput::ShowSelected,
         KeyCode::Char('i') => AppInput::ShowDiagnostics,
         KeyCode::Char('?') => AppInput::ShowHelp,
         KeyCode::Char('1') => AppInput::OpenTab(AppTab::Overview),
@@ -89,6 +95,22 @@ mod tests {
     use crossterm::event::KeyModifiers;
 
     use super::*;
+
+    #[test]
+    fn boundaries_are_available_in_lists_and_overlays_but_not_editors() {
+        for (code, input) in [
+            (KeyCode::Home, AppInput::Home),
+            (KeyCode::End, AppInput::End),
+        ] {
+            let map = |search, filter, overlay| {
+                map_input(code, KeyModifiers::empty(), search, filter, overlay)
+            };
+            assert_eq!(map(false, false, false), input);
+            assert_eq!(map(false, false, true), input);
+            assert_eq!(map(true, false, false), AppInput::Other);
+            assert_eq!(map(false, true, false), AppInput::Other);
+        }
+    }
 
     #[test]
     fn search_editing_treats_commands_and_digits_as_text() {

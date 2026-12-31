@@ -25,6 +25,10 @@ use crate::{
 };
 
 pub fn run_app(request: ScanRequest) -> io::Result<()> {
+    run_with_port(request, None)
+}
+
+pub fn run_with_port(request: ScanRequest, port: Option<u16>) -> io::Result<()> {
     let cwd = std::env::current_dir()?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -45,6 +49,9 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     let mut app = AppController::new();
+    if let Some(port) = port {
+        app.open_port(port);
+    }
     app.set_scan_roots(plan.roots.clone());
     app.set_mount_table(plan.mount_table.clone());
     app.set_volume_path(plan.home.clone());
