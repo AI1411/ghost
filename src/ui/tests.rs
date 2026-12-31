@@ -1,9 +1,11 @@
 #[test]
 fn compact_bind_rows_keep_pid_port_and_status() {
     let mut listener = crate::test_support::listener(54321, 98765, "start", None);
+    listener.process_name = Some("python".into());
     listener.has_controlling_terminal = Some(false);
     for width in [36, 40, 52, 79] {
         let row = listener_row(&listener, true, false, width);
+        assert!(row.contains("pyt"), "{row}");
         assert!(
             row.contains(":54321") && row.contains("98765 DETACHED"),
             "{row}"
@@ -638,7 +640,10 @@ fn narrow_ports_end_keeps_the_last_listener_visible() {
         .draw(|frame| render_app(frame, &app.snapshot()))
         .unwrap();
     let screen = terminal.backend().to_string();
-    assert!(screen.contains("3019") && screen.contains("›"), "{screen}");
+    assert!(
+        screen.contains("bind 127.0.0.1:3019") && screen.contains("›"),
+        "{screen}"
+    );
     let mut snapshot = app.snapshot();
     if let Observation::Success { value, .. } = &mut snapshot.ports {
         value.push(crate::test_support::listener(2000, 2, "new", None));

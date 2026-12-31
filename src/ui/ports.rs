@@ -173,7 +173,8 @@ pub(super) fn ports_text_lines(
                 }
                 if let Some(dir) = listener.working_directory.value.as_ref() {
                     lines.push(truncate_cells_middle(
-                        &format!("working dir {}",sanitize_path_bytes(dir)), width
+                        &format!("working dir {}", sanitize_path_bytes(dir)),
+                        width,
                     ));
                 }
             }
@@ -240,8 +241,9 @@ pub(super) fn listener_row(
         };
         let status = format!(" {:>5} {signal}", listener.key.pid);
         let port = format!(":{}", listener.key.port);
+        let process_width = if width < 40 { 4 } else { 8 };
         let budget = width
-            .saturating_sub(8 + crate::display::cell_width(&status) + port.len())
+            .saturating_sub(8 + process_width + crate::display::cell_width(&status) + port.len())
             .min(22);
         let address = truncate_cells_middle(endpoint.trim_end_matches(&port), budget);
         let row = format!("{marker}{scope:<5} {address}{port}{status} {process}");
