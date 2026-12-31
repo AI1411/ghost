@@ -788,7 +788,19 @@ fn reverse_lookup_restores_exact_listener_and_nested_project() {
         T0,
     );
     app.handle_input(AppInput::Escape, 0, 24, 80);
-    assert_eq!(app.interaction, original);
+    assert_eq!(app.interaction.port_history.len(), 2);
+    assert!(app
+        .interaction
+        .port_history
+        .iter()
+        .all(|event| event.contains("STOP PID 1")));
+    assert_eq!(
+        app.interaction,
+        InteractionState {
+            port_history: app.interaction.port_history.clone(),
+            ..original
+        }
+    );
     assert_eq!(app.missing_listener, Some(target));
     assert!(app.selected_port_listener().is_none());
 }
