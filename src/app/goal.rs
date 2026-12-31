@@ -150,6 +150,10 @@ impl RenderSnapshot {
             if result.total >= target {
                 break;
             }
+            // Reject remote mounts from the scan's table before any metadata lookup.
+            if !crate::trash::supported_local_mount(&item.path, Some(mounts)) {
+                continue;
+            }
             let selection = crate::cleanup::capture_selection(item, self.observed_at);
             if crate::cleanup::verify_cleanup_decision(&selection, &self.ports, Some(mounts))
                 != crate::cleanup::CleanupDecision::Candidate
