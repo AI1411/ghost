@@ -156,9 +156,6 @@ pub(super) fn ports_text_lines(
         ));
     }
     let remaining = rows.len().saturating_sub(scroll + capacity);
-    if remaining > 0 {
-        lines.push(format!("... {remaining} more (PageDown)"));
-    }
     if let Some(key) = selected_key {
         if let Some(listener) = rows.iter().find(|listener| listener_key(listener) == key) {
             if snapshot
@@ -167,21 +164,23 @@ pub(super) fn ports_text_lines(
                 .is_some_and(|missing| listener_key(missing) == key)
             {
                 lines.push("selected: No longer listening".to_string());
-            } else if width < 80 {
-                lines.push(truncate_cells_middle(
-                    &format!("bind {}", endpoint_display(listener)),
-                    width,
-                ));
-            } else if let Some(working_directory) = listener.working_directory.value.as_ref() {
-                lines.push(format!(
-                    "working dir {}",
-                    truncate_cells_middle(
-                        &sanitize_path_bytes(working_directory),
-                        width.saturating_sub(13).max(1)
-                    )
-                ));
+            } else {
+                if width < 80 {
+                    lines.push(truncate_cells_middle(
+                        &format!("bind {}", endpoint_display(listener)),
+                        width,
+                    ));
+                }
+                if let Some(dir) = listener.working_directory.value.as_ref() {
+                    lines.push(truncate_cells_middle(
+                        &format!("working dir {}",sanitize_path_bytes(dir)), width
+                    ));
+                }
             }
         }
+    }
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more (PageDown)"));
     }
     lines
 }
