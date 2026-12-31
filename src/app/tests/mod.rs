@@ -37,6 +37,70 @@ fn listener(port: u16, boundary: Option<&str>) -> Listener {
 }
 
 #[test]
+fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
+    let mut app = AppController::new();
+    app.startup();
+    app.switch_tab(AppTab::Storage);
+    for (name, size, age) in [
+        ("recent", 90, 1),
+        ("small", 3, 120),
+        ("large", 7, 90),
+        ("busy", 100, 240),
+        ("shared", 100, 240),
+        ("unknown", 100, 240),
+    ] {
+        let mut item = artifact(
+            &format!("/{name}/node_modules"),
+            Some(&format!("/{name}")),
+            ByteCount::Exact(size),
+            age * 86400,
+        );
+        item.shared_files = name == "shared";
+        if name == "unknown" {
+            item.latest_modified = Measurement::unknown();
+        }
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact: item,
+        });
+    }
+    app.handle_disk_event(DiskWorkerEvent::Completed {
+        generation: 1,
+        completion: DiskWorkerCompletion::Success,
+    });
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success {
+            listeners: vec![listener(5173, Some("/busy"))],
+        },
+        T0,
+    );
+    let initial = app.interaction.clone();
+    app.handle_input(AppInput::ShowGoal, 0, 24, 80);
+    for ch in "10B".chars() {
+        app.handle_input(AppInput::SearchChar(ch), 0, 24, 80);
+    }
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    assert!(!app.is_search_editing());
+    let mut snapshot = app.snapshot();
+    let result = snapshot.suggestions(10).unwrap();
+    assert_eq!(result.total, 10);
+    assert_eq!(result.items.len(), 2);
+    assert!(result.items[0].path.starts_with("/large"));
+    assert_eq!(snapshot.suggestions(200).unwrap().total, 100);
+    snapshot.ports = Observation::InProgress;
+    assert!(snapshot.suggestions(10).is_none());
+    for input in [
+        AppInput::ToggleCleanupSelection,
+        AppInput::OpenCleanupReview,
+        AppInput::Escape,
+    ] {
+        app.handle_input(input, 0, 24, 80);
+    }
+    assert_eq!(app.interaction, initial);
+}
+
+#[test]
 fn comparison_keeps_baseline_through_rescans_until_reset_or_clear() {
     let mut app = AppController::new();
     app.startup();
