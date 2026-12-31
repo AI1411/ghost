@@ -71,6 +71,7 @@ pub(crate) fn map_input(
         KeyCode::Char('B') => AppInput::ClearBaseline,
         KeyCode::Char('d') => AppInput::ToggleChanges,
         KeyCode::Char('g') => AppInput::ToggleProjects,
+        KeyCode::Char('t') => AppInput::ShowGoal,
         KeyCode::Char('s') => AppInput::CycleSort,
         KeyCode::Char(' ') => AppInput::ToggleCleanupSelection,
         KeyCode::Char('v') => AppInput::ShowSelected,

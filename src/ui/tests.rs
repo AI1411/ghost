@@ -537,6 +537,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             cleanup_selections: Vec::new(),
             cleanup_review: None,
             selected_cursor: None,
+            goal: None,
             breakdown: None,
             process_stop_review: None,
         },
@@ -556,6 +557,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
         artifacts: items,
         scan_roots: Vec::new(),
         cleanup_review_stale: false,
+        goal_mounts: None,
     };
 
     let lines = storage_text_lines(&snapshot, 80, 24);

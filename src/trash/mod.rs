@@ -110,7 +110,7 @@ fn ancestor_is_safe(path: &Path, user: u32) -> bool {
     trusted_owner
 }
 
-fn supported_local_mount(path: &Path, mount_table: Option<&MountTable>) -> bool {
+pub(crate) fn supported_local_mount(path: &Path, mount_table: Option<&MountTable>) -> bool {
     let Some(entry) = mount_table.and_then(|table| table.mount_for(path)) else {
         return false;
     };

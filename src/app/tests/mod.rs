@@ -37,6 +37,98 @@ fn listener(port: u16, boundary: Option<&str>) -> Listener {
 }
 
 #[test]
+fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
+    let mut app = AppController::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut mounts = test_mount_table().entries().to_vec();
+    let mut unsupported = mounts[0].clone();
+    unsupported.fs_type = "nfs".into();
+    unsupported.mount_point = root.join("unsupported");
+    mounts.push(unsupported);
+    app.set_mount_table(Some(MountTable::new(mounts)));
+    app.startup();
+    app.switch_tab(AppTab::Storage);
+    for (name, size, age) in [
+        ("recent", 90, 1),
+        ("small", 3, 120),
+        ("large", 7, 90),
+        ("busy", 100, 240),
+        ("shared", 100, 240),
+        ("unknown", 100, 240),
+        ("unsupported", 100, 240),
+    ] {
+        let project = root.join(name);
+        let path = project.join("node_modules");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(project.join("package.json"), "{}").unwrap();
+        let mut item = artifact(
+            path.to_str().unwrap(),
+            project.to_str(),
+            ByteCount::Exact(size),
+            age * 86400,
+        );
+        item.shared_files = name == "shared";
+        if name == "unknown" {
+            item.latest_modified = Measurement::unknown();
+        }
+        app.handle_disk_event(DiskWorkerEvent::Artifact {
+            generation: 1,
+            artifact: item,
+        });
+    }
+    app.handle_disk_event(DiskWorkerEvent::Completed {
+        generation: 1,
+        completion: DiskWorkerCompletion::Success,
+    });
+    let child = root.join("large/child");
+    let mut nested = listener(5174, child.to_str());
+    nested.working_directory = Measurement::complete(child);
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success {
+            listeners: vec![listener(5173, root.join("busy").to_str()), nested],
+        },
+        T0,
+    );
+    let initial = app.interaction.clone();
+    app.handle_input(AppInput::ShowGoal, 0, 24, 80);
+    for ch in "10B".chars() {
+        app.handle_input(AppInput::SearchChar(ch), 0, 24, 80);
+    }
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    assert!(!app.is_search_editing());
+    let mut snapshot = app.snapshot();
+    let result = snapshot.suggestions(10).unwrap();
+    assert_eq!(result.total, 10);
+    assert_eq!(result.items.len(), 2);
+    assert!(result.items[0].path.starts_with(root.join("large")));
+    assert_eq!(snapshot.suggestions(200).unwrap().total, 100);
+    for expected in ["large", "small"] {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 8)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::render_app(frame, &app.snapshot()))
+            .unwrap();
+        let line: String = (0..80)
+            .map(|x| terminal.backend().buffer()[(x, 6)].symbol())
+            .collect();
+        assert!(line.contains(expected), "{line}");
+        app.handle_input(AppInput::MoveDown, 0, 8, 80);
+    }
+    snapshot.ports = Observation::InProgress;
+    assert!(snapshot.suggestions(10).is_none());
+    for input in [
+        AppInput::ToggleCleanupSelection,
+        AppInput::OpenCleanupReview,
+        AppInput::Escape,
+    ] {
+        app.handle_input(input, 0, 24, 80);
+    }
+    assert_eq!(app.interaction, initial);
+}
+
+#[test]
 fn comparison_keeps_baseline_through_rescans_until_reset_or_clear() {
     let mut app = AppController::new();
     app.startup();
