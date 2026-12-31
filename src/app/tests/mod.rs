@@ -81,10 +81,13 @@ fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
         generation: 1,
         completion: DiskWorkerCompletion::Success,
     });
+    let child = root.join("large/child");
+    let mut nested = listener(5174, child.to_str());
+    nested.working_directory = Measurement::complete(child);
     app.handle_ports_result(
         1,
         PortsOutcome::Success {
-            listeners: vec![listener(5173, root.join("busy").to_str())],
+            listeners: vec![listener(5173, root.join("busy").to_str()), nested],
         },
         T0,
     );

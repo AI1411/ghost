@@ -130,10 +130,10 @@ impl RenderSnapshot {
                     || modified > self.observed_at
                     || !cleanup_candidate(item)
                     || listeners.iter().any(|l| {
-                        l.working_directory
-                            .value
-                            .as_ref()
-                            .is_some_and(|path| path.starts_with(boundary))
+                        l.working_directory.value.as_ref().is_some_and(|path| {
+                            path.starts_with(&item.path)
+                                || (l.project_boundary.is_none() && path.starts_with(boundary))
+                        })
                     })
                 {
                     return None;
