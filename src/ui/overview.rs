@@ -107,16 +107,8 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
         .filter(|row| matches!(row, OverviewSearchRow::Artifact(_)))
         .count();
     let port_count = rows.len() - storage_count;
-    let editing = if snapshot.interaction.search_editing {
-        " (editing)"
-    } else {
-        ""
-    };
     let mut lines = vec![
-        format!(
-            "SEARCH  /{}{editing}",
-            sanitize_text(snapshot.interaction.active_search())
-        ),
+        "SEARCH".to_string(),
         format!("STORAGE {storage_count}   PORTS {port_count}"),
     ];
     if rows.is_empty() {
@@ -131,15 +123,15 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
         .cloned()
         .or_else(|| rows.first().map(|row| row.key().to_string()));
     let capacity = list_capacity(height);
-    let scroll = snapshot
-        .interaction
-        .scroll
-        .max(
-            rows.iter()
-                .position(|row| Some(row.key()) == selected_key.as_deref())
-                .map_or(0, |index| (index + 1).saturating_sub(capacity)),
-        )
-        .min(rows.len().saturating_sub(capacity));
+    let selected_index = rows
+        .iter()
+        .position(|row| Some(row.key()) == selected_key.as_deref());
+    let scroll = shared::list_start(
+        snapshot.interaction.scroll,
+        selected_index,
+        rows.len(),
+        capacity,
+    );
     for row in rows.iter().skip(scroll).take(capacity) {
         let marker = if Some(row.key()) == selected_key.as_deref() {
             "›"

@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn editing_header_tracks_each_tab_without_wrapping() {
+    use crate::app::{AppController, AppInput};
+    for tab in [AppTab::Overview, AppTab::Storage, AppTab::Ports] {
+        let mut app = AppController::new();
+        let mut input = |key| {
+            app.handle_input(key, 0, 24, 80);
+            search_header(&app.snapshot().interaction, 80)
+        };
+        input(AppInput::OpenTab(tab));
+        assert!(input(AppInput::StartSearch).contains("editing /▏"));
+        input(AppInput::SearchChar('3'));
+        assert!(input(AppInput::Enter).ends_with("search: 3"));
+        input(AppInput::StartSearch);
+        for c in "日本語".repeat(40).chars() {
+            input(AppInput::SearchChar(c));
+        }
+        let line = input(AppInput::SearchBackspace);
+        assert!(line.ends_with("日本▏  Enter apply · Esc cancel"));
+        assert!(crate::display::cell_width(&line) <= 80);
+        assert!(input(AppInput::Escape).ends_with("search: 3"));
+        assert_eq!(search_header(&app.snapshot().interaction, 20), "/3");
+    }
+}
+
+#[test]
 fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
     use crate::{
         app::AppController,
@@ -382,6 +407,40 @@ fn missing_requested_selection_is_not_replaced_by_first_row() {
         Some(artifact_key(std::path::Path::new("/repo/app/node_modules")))
     );
     assert!(!missing);
+}
+
+#[test]
+fn narrow_ports_end_keeps_the_last_listener_visible() {
+    use crate::{
+        app::{AppController, AppInput},
+        ports_poll::PortsOutcome,
+    };
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut app = AppController::new();
+    app.startup();
+    let listeners = (3000..3020)
+        .map(|port| crate::test_support::listener(port, 1, "start", None))
+        .collect();
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success { listeners },
+        SystemTime::UNIX_EPOCH,
+    );
+    app.handle_input(AppInput::OpenTab(AppTab::Ports), 0, 16, 40);
+    app.handle_input(AppInput::End, 0, 16, 40);
+    let mut terminal = Terminal::new(TestBackend::new(40, 16)).unwrap();
+    terminal
+        .draw(|frame| render_app(frame, &app.snapshot()))
+        .unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("3019") && screen.contains("›"), "{screen}");
+    let mut snapshot = app.snapshot();
+    if let Observation::Success { value, .. } = &mut snapshot.ports {
+        value.push(crate::test_support::listener(2000, 2, "new", None));
+    }
+    assert!(ports_text_lines(&snapshot, 40, 16)
+        .iter()
+        .any(|row| row.starts_with('›') && row.contains("3019")));
 }
 
 #[test]
