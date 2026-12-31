@@ -180,6 +180,7 @@ pub struct InteractionState {
     pub scroll: usize,
     pub detail_key: Option<String>,
     pub detail_scroll: usize,
+    pub exact_port: Option<u16>,
     pub port_key_filter: Option<Vec<String>>,
     pub ports_return: Vec<PortsReturnState>,
     pub cleanup_selections: Vec<CleanupSelection>,
@@ -202,6 +203,15 @@ pub struct PortsReturnState {
 }
 
 impl InteractionState {
+    pub fn matches_listener(&self, listener: &Listener) -> bool {
+        self.exact_port.is_none_or(|port| listener.key.port == port)
+            && self
+                .port_key_filter
+                .as_ref()
+                .is_none_or(|filter| filter.contains(&listener_key(listener)))
+            && listener_matches_search(listener, self.active_search())
+    }
+
     pub fn active_search(&self) -> &str {
         if self.search_editing {
             &self.search_edit

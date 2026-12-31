@@ -1068,3 +1068,35 @@ fn storage_filters_or_within_a_group_and_and_across_groups_and_search() {
         vec![artifact_key(&old_build.path)]
     );
 }
+
+#[test]
+fn exact_port_filters_navigation_across_refreshes_until_escape() {
+    let mut app = AppController::new();
+    app.open_port(3000);
+    app.startup();
+    let mut other = listener(13000, None);
+    other.key.pid = 3000;
+    let mut initial = listener(3000, None);
+    initial.key.pid = 12;
+    for pid in [12, 34] {
+        let mut target = listener(3000, None);
+        target.key.pid = pid;
+        app.handle_ports_result(
+            app.runtime.ports_request,
+            PortsOutcome::Success {
+                listeners: vec![other.clone(), target.clone()],
+            },
+            T0,
+        );
+        assert_eq!(app.interaction.selection_key, Some(listener_key(&initial)));
+        let mut expected = vec![listener_key(&target)];
+        if pid != initial.key.pid {
+            expected.push(listener_key(&initial));
+            assert_eq!(app.missing_listener.as_ref(), Some(&initial));
+            assert!(app.selected_port_listener().is_none());
+        }
+        assert_eq!(app.current_port_keys(), expected);
+    }
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.current_port_keys().len(), 2);
+}
