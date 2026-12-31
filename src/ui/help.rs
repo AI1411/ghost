@@ -22,6 +22,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  f edit Storage kind/state filters".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
         "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
+        "  v view all selected items; Space unselect, Esc return to list".to_string(),
         "  c review selected cleanup targets; Cancel is selected first".to_string(),
         "  x review stopping the selected listener; Cancel is selected first".to_string(),
         "  p jump from an artifact to its related listeners".to_string(),

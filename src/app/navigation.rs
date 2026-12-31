@@ -2,6 +2,7 @@ use super::*;
 
 impl AppController {
     pub(super) fn switch_tab(&mut self, tab: AppTab) {
+        self.interaction.selected_cursor = None;
         self.interaction.tab = tab;
         self.interaction.storage_view = StorageView::Artifacts;
         self.interaction.selected_category = None;

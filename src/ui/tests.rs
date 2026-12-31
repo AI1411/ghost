@@ -239,6 +239,14 @@ fn storage_marks_cleanup_selection_and_ineligible_caches() {
     assert_eq!(cleanup_selection_mark(&item, &snapshot), "[x]");
     assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("1 selected"));
     assert!(artifact_line(&item, 80, None, "[x]").contains("[x]"));
+    snapshot.interaction.scroll = 100;
+    assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("0 hidden"));
+    snapshot.interaction.search = "missing".into();
+    assert!(storage_text_lines(&snapshot, 80, 24)[0].contains("1 hidden"));
+    snapshot.interaction.selected_cursor = Some(0);
+    snapshot.artifacts.clear();
+    let text = storage_text_lines(&snapshot, 80, 24).join("\n");
+    assert!(text.contains("last known size") && text.contains("Space unselect"));
 
     snapshot.interaction.cleanup_selections.clear();
     let mut cache = item.clone();
@@ -356,6 +364,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             ports_return: Vec::new(),
             cleanup_selections: Vec::new(),
             cleanup_review: None,
+            selected_cursor: None,
             process_stop_review: None,
         },
         disk: DiskScanStatus::NotStarted,

@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn selected_only_preserves_context_and_delegates_to_cancel_first_review() {
+    let mut app = AppController::new();
+    app.startup();
+    add_artifacts_and_complete(
+        &mut app,
+        (0..3)
+            .map(|n| {
+                artifact(
+                    &format!("/repo/{n}/node_modules"),
+                    None,
+                    ByteCount::Exact(10 + n),
+                    0,
+                )
+            })
+            .collect(),
+    );
+    app.switch_tab(AppTab::Storage);
+    for _ in 0..3 {
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+        app.handle_input(AppInput::MoveDown, 0, 24, 80);
+    }
+    app.interaction.search = "/repo/0".into();
+    app.interaction.storage_sort = StorageSort::Path;
+    app.interaction
+        .storage_kind_filters
+        .push(ArtifactKind::Dependencies);
+    let mut expected = app.interaction.clone();
+    app.handle_input(AppInput::ShowSelected, 0, 24, 80);
+    app.handle_input(AppInput::MoveDown, 0, 24, 80);
+    app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+    expected.cleanup_selections.remove(1);
+    app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+    assert_eq!(
+        app.interaction.cleanup_review.as_ref().unwrap().focus,
+        CleanupReviewFocus::Cancel
+    );
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.interaction, expected);
+    app.handle_input(AppInput::ShowSelected, 0, 24, 80);
+    for _ in 0..3 {
+        app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+    }
+    assert!(app.interaction.cleanup_selections.is_empty());
+    assert!(app
+        .handle_input(AppInput::OpenCleanupReview, 0, 24, 80)
+        .is_empty());
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.interaction.selected_cursor, None);
+}
+
+#[test]
 fn cleanup_selection_defaults_empty_toggles_by_path_and_keeps_basis() {
     let mut app = AppController::new();
     app.startup();

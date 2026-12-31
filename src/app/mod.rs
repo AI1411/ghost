@@ -57,6 +57,7 @@ pub enum AppInput {
     CycleSort,
     ToggleProjects,
     ToggleCleanupSelection,
+    ShowSelected,
     OpenCleanupReview,
     OpenProcessStopReview,
     MoveLeft,
@@ -182,6 +183,7 @@ pub struct InteractionState {
     pub port_key_filter: Option<Vec<String>>,
     pub ports_return: Vec<PortsReturnState>,
     pub cleanup_selections: Vec<CleanupSelection>,
+    pub selected_cursor: Option<usize>,
     pub cleanup_review: Option<CleanupReviewState>,
     pub process_stop_review: Option<ProcessStopReviewState>,
 }
