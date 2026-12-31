@@ -208,6 +208,7 @@ mod tests {
             detection_reason: DetectionReason::NodeModulesWithPackageJson,
             size,
             latest_modified: Measurement::complete(UNIX_EPOCH),
+            directories: Default::default(),
             shared_files: true,
             project_boundary: Some(PathBuf::from("/repo/長い-project")),
         };
