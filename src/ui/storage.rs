@@ -351,19 +351,6 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         } else {
             " "
         };
-        if width < 64 {
-            let prefix = if width < 26 {
-                format!("{marker} ")
-            } else {
-                format!("{marker} {:>10} ", format_byte_count(row.total))
-            };
-            let path = truncate_cells_middle(
-                &sanitize_path_bytes(row.path),
-                width.saturating_sub(prefix.len()),
-            );
-            lines.push(format!("{prefix}{path}"));
-            continue;
-        }
         let ports = if row.ports.is_empty() {
             if complete { "none" } else { "unknown" }.to_owned()
         } else {
@@ -378,6 +365,28 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
             }
             ports
         };
+        if width < 64 {
+            if Some(row.key()) == selected {
+                lines.insert(
+                    1,
+                    format!(
+                        "Candidates {} · TCP {ports}",
+                        format_byte_count(row.candidates)
+                    ),
+                );
+            }
+            let prefix = if width < 26 {
+                format!("{marker} ")
+            } else {
+                format!("{marker} {:>10} ", format_byte_count(row.total))
+            };
+            let path = truncate_cells_middle(
+                &sanitize_path_bytes(row.path),
+                width.saturating_sub(prefix.len()),
+            );
+            lines.push(format!("{prefix}{path}"));
+            continue;
+        }
         let path = truncate_cells_middle(&sanitize_path_bytes(row.path), width.saturating_sub(44));
         lines.push(format!(
             "{marker} {:>10} {:>11}  {:<16} {path}",
