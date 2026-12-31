@@ -22,13 +22,13 @@ enum Condition {
     Invalid,
 }
 
-pub(super) struct Query {
-    text: String,
+pub(super) struct Query<'a> {
+    text: Vec<&'a str>,
     conditions: Vec<Condition>,
 }
 
-impl Query {
-    pub fn parse(query: &str) -> Self {
+impl<'a> Query<'a> {
+    pub fn parse(query: &'a str) -> Self {
         let mut text = Vec::new();
         let mut conditions = Vec::new();
         for word in query.split_whitespace() {
@@ -53,9 +53,9 @@ impl Query {
             conditions.push(condition.unwrap_or(Condition::Invalid));
         }
         let text = if conditions.is_empty() {
-            query.to_owned()
+            vec![query]
         } else {
-            text.join(" ")
+            text
         };
         Self { text, conditions }
     }
@@ -72,6 +72,9 @@ impl Query {
                         .is_some_and(|age| age > *limit)
             }
             Condition::Invalid => false,
-        }) && artifact_matches_search(item, &self.text)
+        }) && self
+            .text
+            .iter()
+            .all(|word| artifact_matches_search(item, word))
     }
 }

@@ -595,7 +595,7 @@ fn storage_conditions_are_strict_and_local_to_artifacts() {
     }
     snapshot.observed_at += Duration::from_secs(1);
     snapshot.artifacts[0].artifact.size = ByteCount::Exact((1 << 30) + 1);
-    snapshot.interaction.search = "app size:>1GiB age:>90d".into();
+    snapshot.interaction.search = "app size:>1GiB 3000 age:>90d".into();
     assert_eq!(snapshot.visible_artifacts().len(), 1);
     assert!(overview_search_rows(&snapshot).is_empty());
     snapshot.artifacts[0].artifact.latest_modified = Measurement::unknown();
