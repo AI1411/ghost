@@ -77,15 +77,15 @@ pub fn measure_tree_with_registry_and_control(
     let mut pending = VecDeque::from([(root.to_path_buf(), true)]);
 
     while let Some((path, is_root)) = pending.pop_front() {
+        if !should_continue(&path) {
+            break;
+        }
         if config.excludes.contains(&path) {
             excluded.push(ExcludedPath {
                 path,
                 reason: ExclusionReason::User,
             });
             continue;
-        }
-        if !should_continue(&path) {
-            break;
         }
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
