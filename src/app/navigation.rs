@@ -1,6 +1,12 @@
 use super::*;
 
 impl AppController {
+    pub fn open_port(&mut self, port: u16) {
+        self.switch_tab(AppTab::Ports);
+        self.interaction.exact_port = Some(port);
+        self.interaction.selection_key = self.current_port_keys().first().cloned();
+    }
+
     pub(super) fn switch_tab(&mut self, tab: AppTab) {
         self.interaction.tab = tab;
         self.interaction.selected_category = None;
@@ -16,6 +22,7 @@ impl AppController {
         self.interaction.scroll = 0;
         self.interaction.detail_key = None;
         self.interaction.detail_scroll = 0;
+        self.interaction.exact_port = None;
         self.interaction.port_key_filter = None;
         self.interaction.ports_return.clear();
         self.missing_listener = None;
@@ -171,13 +178,7 @@ impl AppController {
         sort_listeners(&mut listeners, self.interaction.port_sort);
         let mut keys = listeners
             .iter()
-            .filter(|listener| {
-                self.interaction
-                    .port_key_filter
-                    .as_ref()
-                    .is_none_or(|filter| filter.contains(&listener_key(listener)))
-                    && listener_matches_search(listener, self.interaction.active_search())
-            })
+            .filter(|listener| self.interaction.matches_listener(listener))
             .map(listener_key)
             .collect::<Vec<_>>();
         if let Some(missing) = &self.missing_listener {
@@ -633,6 +634,10 @@ impl AppController {
             self.interaction.search.clear();
             self.interaction.selection_key = None;
             self.interaction.scroll = 0;
+            return vec![AppAction::Render(Box::new(self.snapshot()))];
+        }
+        if self.interaction.exact_port.is_some() {
+            self.switch_tab(AppTab::Ports);
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
         Vec::new()

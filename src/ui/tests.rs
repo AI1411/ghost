@@ -326,6 +326,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             scroll: 0,
             detail_key: None,
             detail_scroll: 0,
+            exact_port: None,
             port_key_filter: None,
             ports_return: Vec::new(),
             cleanup_selections: Vec::new(),
