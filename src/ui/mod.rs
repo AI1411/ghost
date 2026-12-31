@@ -62,6 +62,40 @@ use crate::{
 use chrono::{DateTime, Utc};
 use std::{collections::HashSet, time::SystemTime};
 
+fn search_header(state: &crate::app::InteractionState, width: usize) -> String {
+    use crate::display::cell_width;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let query = sanitize_text(state.active_search());
+    if !state.search_editing {
+        let header = format!("ghost - {:?} - search: {query}", state.tab);
+        if !query.is_empty() && cell_width(&header) > width {
+            return truncate_cells_middle(&format!("/{query}"), width);
+        }
+        return truncate_cells(&header, width);
+    }
+    let full = format!("ghost - {:?} - editing /", state.tab);
+    let hint = "  Enter apply · Esc cancel";
+    let (prefix, suffix) = if width >= cell_width(&full) + cell_width(hint) + 10 {
+        (full.as_str(), hint)
+    } else if width >= 36 {
+        ("/", hint)
+    } else {
+        ("/", "")
+    };
+    let budget = width.saturating_sub(cell_width(prefix) + cell_width(suffix) + 1);
+    let mut remaining = budget;
+    let mut start = query.len();
+    for (index, cluster) in query.grapheme_indices(true).rev() {
+        let Some(rest) = remaining.checked_sub(cell_width(cluster)) else {
+            break;
+        };
+        remaining = rest;
+        start = index;
+    }
+    truncate_cells(&format!("{prefix}{}▏{suffix}", &query[start..]), width)
+}
+
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     clear(frame);
     let width = usize::from(frame.area().width).max(1);
@@ -96,10 +130,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         Observation::Stale { value, .. } => format!("ports: {} listeners (stale)", value.len()),
     };
     let mut lines = vec![
-        format!(
-            "ghost - {:?} - search: {}",
-            snapshot.interaction.tab, snapshot.interaction.search
-        ),
+        search_header(&snapshot.interaction, width),
         disk,
         ports,
         String::new(),
