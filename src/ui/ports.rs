@@ -55,24 +55,21 @@ pub(super) fn ports_text_lines(
     if snapshot.interaction.detail_key.is_some() {
         return port_detail_view_lines(snapshot, width, height);
     }
+    let title = snapshot.interaction.exact_port.map_or_else(
+        || "PORTS  /  TCP listeners".to_string(),
+        |port| format!("PORTS  /  TCP {port} · Esc all ports"),
+    );
     let Some(listeners) = snapshot.ports.value() else {
         let message = match &snapshot.ports {
             Observation::NotStarted => "Listener scan not started",
             Observation::InProgress => "Scanning listeners…",
             _ => "Listener scan failed · i diagnostics",
         };
-        return vec!["PORTS".to_string(), message.into()];
+        return vec![title, message.into()];
     };
     let mut rows = listeners
         .iter()
-        .filter(|listener| {
-            snapshot
-                .interaction
-                .port_key_filter
-                .as_ref()
-                .is_none_or(|filter| filter.contains(&listener_key(listener)))
-                && listener_matches_search(listener, snapshot.interaction.active_search())
-        })
+        .filter(|listener| snapshot.interaction.matches_listener(listener))
         .cloned()
         .collect::<Vec<_>>();
     sort_listeners(&mut rows, snapshot.interaction.port_sort);
@@ -92,7 +89,7 @@ pub(super) fn ports_text_lines(
         ""
     };
     let mut lines = vec![
-        "PORTS  /  TCP listeners".to_string(),
+        title,
         format!(
             "{endpoint_count} endpoints · {process_count} processes · {detached_count} detached{stale}"
         ),

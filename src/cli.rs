@@ -13,10 +13,23 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+fn parse_port(value: &str) -> Result<u16, &'static str> {
+    value
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or("expected a TCP port from 1 to 65535\n\nUsage: ghost port <PORT>")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Scan development artifacts and listeners.
     Scan(ScanCommand),
+    /// Show your TCP listeners on one port (1-65535).
+    Port {
+        #[arg(value_parser = parse_port)]
+        port: u16,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -56,7 +69,7 @@ impl Cli {
     pub fn scan_request(&self) -> ScanRequest {
         let paths = match &self.command {
             Some(Command::Scan(command)) => command.paths.clone(),
-            None => Vec::new(),
+            Some(Command::Port { .. }) | None => Vec::new(),
         };
         let origin = if paths.is_empty() {
             ScanOrigin::DefaultHome
@@ -127,6 +140,29 @@ mod tests {
                 PathBuf::from("-leading-hyphen")
             ]
         );
+    }
+
+    #[test]
+    fn port_accepts_only_tcp_port_numbers() {
+        for args in [
+            vec!["ghost", "port"],
+            vec!["ghost", "port", "0"],
+            vec!["ghost", "port", "65536"],
+            vec!["ghost", "port", "abc"],
+        ] {
+            assert!(try_parse(&args)
+                .unwrap_err()
+                .to_string()
+                .contains("Usage: ghost port <PORT>"));
+        }
+        for port in [1, 3000, 65535] {
+            assert_eq!(
+                try_parse(&["ghost", "port", &port.to_string()])
+                    .unwrap()
+                    .command,
+                Some(Command::Port { port })
+            );
+        }
     }
 
     #[test]

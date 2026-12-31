@@ -31,6 +31,8 @@ cargo build --release --locked
 ./target/release/ghost scan ~/dev ~/work
 ```
 
+`ghost port 3000` で自分の TCP 待受をポート番号（1〜65535）の完全一致で絞り込んだ Ports 画面を開きます。ディスク計測は並行して進みます。定期更新でも条件を保持し、一覧で `Esc` を押すと全ポートに戻ります。
+
 端末（TTY）がない環境では TUI を起動せず、ヘルプを表示します。管理者権限は不要です。
 
 ## 操作
