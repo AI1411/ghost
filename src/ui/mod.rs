@@ -34,7 +34,10 @@ pub fn clear(frame: &mut Frame<'_>) {
     frame.render_widget(Clear, frame.area());
 }
 
-use ratatui::{text::Line, widgets::Paragraph};
+use ratatui::{
+    text::Line,
+    widgets::{Paragraph, Wrap},
+};
 
 use crate::{
     app::{
@@ -181,16 +184,24 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
             AppTab::Overview if !snapshot.interaction.active_search().is_empty() => 2,
             AppTab::Overview => 0,
         };
-        for line in lines.iter_mut().take(4 + header_rows) {
+        for line in lines.iter_mut().take(3 + header_rows) {
             if crate::display::cell_width(line) > width {
                 *line = truncate_cells(line, width);
             }
         }
     }
-    lines.resize(body_height, String::new());
-    lines.extend(bottom);
+    let mut body = frame.area();
+    body.height = body_height as u16;
+    let mut footer = frame.area();
+    footer.y += body.height;
+    footer.height -= body.height;
     frame.render_widget(
-        Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>()),
-        frame.area(),
+        Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
+            .wrap(Wrap { trim: false }),
+        body,
+    );
+    frame.render_widget(
+        Paragraph::new(bottom.into_iter().map(Line::from).collect::<Vec<_>>()),
+        footer,
     );
 }

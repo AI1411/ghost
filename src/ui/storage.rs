@@ -8,13 +8,13 @@ fn selected_lines(
 ) -> Vec<String> {
     let selections = &snapshot.interaction.cleanup_selections;
     if selections.is_empty() {
-        return vec!["No selections · Esc back".into()];
+        return vec!["No selections".into()];
     }
     let cursor = cursor.min(selections.len() - 1);
     let capacity = storage_list_capacity(height);
     let start = (cursor + 1).saturating_sub(capacity);
     let mut lines = vec![format!(
-        "SELECTED ONLY  {}/{} · Space unselect · c review · Esc back",
+        "SELECTED ONLY  {}/{}",
         cursor + 1,
         selections.len()
     )];
@@ -100,7 +100,7 @@ pub(super) fn storage_text_lines(
             .iter()
             .filter(|item| !paths.contains(&item.path))
             .count();
-        format!("{} selected · {hidden} hidden · v view", selections.len())
+        format!("{} selected · {hidden} hidden", selections.len())
     };
     let (selected_key, selection_missing) =
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
@@ -134,7 +134,7 @@ pub(super) fn storage_text_lines(
             lines.push(format!("... {remaining} more (PageDown)"));
         }
         lines.push(format!(
-            "sort: {} - f filter - s sort - Space select - c review",
+            "sort: {}",
             match snapshot.interaction.storage_sort {
                 crate::app::StorageSort::SizeDescending => "size desc",
                 crate::app::StorageSort::Oldest => "oldest",
@@ -157,7 +157,7 @@ pub(super) fn storage_text_lines(
                 }
             };
             lines.push(format!(
-                "FILTER 1{} dep 2{} build 3{} cache | 4{} live 5{} old 6{} large 7{} partial | Enter close",
+                "FILTER 1{} dep 2{} build 3{} cache | 4{} live 5{} old 6{} large 7{} partial",
                 mark_kind(crate::domain::ArtifactKind::Dependencies),
                 mark_kind(crate::domain::ArtifactKind::BuildOutput),
                 mark_kind(crate::domain::ArtifactKind::ToolCache),
@@ -224,9 +224,7 @@ fn storage_detail_view_lines(
         .collect::<Vec<_>>();
     let remaining = detail.len().saturating_sub(scroll + capacity);
     if remaining > 0 {
-        lines.push(format!("... {remaining} more lines (Down) - Esc back"));
-    } else {
-        lines.push("Esc back".to_string());
+        lines.push(format!("... {remaining} more lines"));
     }
     lines
 }

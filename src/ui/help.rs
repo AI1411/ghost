@@ -38,6 +38,5 @@ pub fn help_text_lines() -> Vec<String> {
         "  STALE   latest listener refresh failed; older data is shown".to_string(),
         String::new(),
         "Partial or failed acquisition never turns unknown values into exact values. Press r to retry acquisition.".to_string(),
-        "Esc close".to_string(),
     ]
 }

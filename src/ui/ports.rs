@@ -40,9 +40,7 @@ fn port_detail_view_lines(snapshot: &RenderSnapshot, width: usize, height: usize
         .collect::<Vec<_>>();
     let remaining = detail.len().saturating_sub(scroll + capacity);
     if remaining > 0 {
-        lines.push(format!("... {remaining} more lines (Down) - Esc back"));
-    } else {
-        lines.push("Esc back".to_string());
+        lines.push(format!("... {remaining} more lines"));
     }
     lines
 }
@@ -92,7 +90,7 @@ pub(super) fn ports_text_lines(
             "{endpoint_count} endpoints · {process_count} processes · {detached_count} detached{stale}"
         ),
         format!(
-            "sort: {} - s sort",
+            "sort: {}",
             match snapshot.interaction.port_sort {
                 crate::app::PortSort::PortAscending => "port asc",
                 crate::app::PortSort::UptimeDescending => "uptime desc",
