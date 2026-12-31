@@ -19,6 +19,18 @@ pub(super) fn key_hints(snapshot: &RenderSnapshot, width: usize) -> String {
 
 fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
     let state = &snapshot.interaction;
+    if let Some(tree) = state
+        .breakdown
+        .as_ref()
+        .filter(|_| !state.help_open && !state.diagnostics_open)
+    {
+        let mut hints = vec!["Esc back"];
+        if !tree.current().children.is_empty() {
+            hints.extend(["Enter open", "Up/Down move", "Home/End first/last"]);
+        }
+        hints.extend(["i diagnostics", "? help"]);
+        return hints;
+    }
     if let Some(review) = &state.process_stop_review {
         return match review.phase {
             ProcessStopReviewPhase::Confirmation => vec![
@@ -45,7 +57,7 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             ]
         };
     }
-    if state.help_open || state.diagnostics_open {
+    if state.help_open || state.diagnostics_open || state.history_open {
         return vec!["Esc close", "Up/Down scroll", "Home/End top/bottom"];
     }
     if state.search_editing {
@@ -74,6 +86,14 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
         };
     }
     if state.detail_key.is_some() {
+        if snapshot.detail_breakdown().is_some() {
+            return vec![
+                "Esc back",
+                "Enter breakdown",
+                "Up/Down scroll",
+                "Home/End top/bottom",
+            ];
+        }
         if snapshot.related_project().is_some() {
             return vec![
                 "Esc back",
@@ -211,7 +231,7 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             } else if state.exact_port.is_some() {
                 keys.push("Esc all ports");
             }
-            keys.push("s sort");
+            keys.extend(["h history", "s sort"]);
         }
     }
     keys.extend(["/ search", "? help", "q quit"]);

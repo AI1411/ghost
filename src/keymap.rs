@@ -32,6 +32,9 @@ pub(crate) fn map_input(
         KeyCode::End => return AppInput::End,
         _ => {}
     }
+    if code == KeyCode::Char('h') {
+        return AppInput::ShowPortHistory;
+    }
     if overlay_open {
         return match code {
             KeyCode::Char('q') => AppInput::Quit,

@@ -218,6 +218,7 @@ fn cleanup_fixture(size: ByteCount) -> CleanupFixture {
         detection_reason: DetectionReason::NodeModulesWithPackageJson,
         size,
         latest_modified: Measurement::complete(T0),
+        directories: Default::default(),
         shared_files: false,
         project_boundary: Some(project.clone()),
     };
@@ -559,16 +560,17 @@ fn ports_selection_scrolls_when_it_reaches_the_last_visible_row() {
     app.interaction.tab = AppTab::Ports;
     app.interaction.selection_key = app.current_port_keys().first().cloned();
 
+    let page = ports_list_capacity(24);
     app.handle_input(AppInput::PageDown, 0, 24, 80);
     assert_eq!(
         app.interaction.selection_key,
-        app.current_port_keys().get(16).cloned()
+        app.current_port_keys().get(page).cloned()
     );
-    assert_eq!(app.interaction.scroll, 16);
+    assert_eq!(app.interaction.scroll, page);
     app.interaction.selection_key = app.current_port_keys().first().cloned();
     app.interaction.scroll = 0;
 
-    for _ in 0..16 {
+    for _ in 0..page {
         app.handle_input(AppInput::MoveDown, 0, 24, 80);
     }
 
@@ -577,9 +579,9 @@ fn ports_selection_scrolls_when_it_reaches_the_last_visible_row() {
     app.handle_input(AppInput::PageDown, 0, 24, 80);
     assert_eq!(
         app.interaction.selection_key,
-        app.current_port_keys().get(32).cloned()
+        app.current_port_keys().get(page * 2).cloned()
     );
-    assert_eq!(app.interaction.scroll, 32);
+    assert_eq!(app.interaction.scroll, page * 2);
 }
 
 #[test]

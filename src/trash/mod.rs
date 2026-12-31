@@ -352,6 +352,7 @@ mod tests {
             detection_reason: crate::domain::DetectionReason::NodeModulesWithPackageJson,
             size: crate::domain::ByteCount::Exact(1),
             latest_modified: crate::domain::Measurement::unknown(),
+            directories: Default::default(),
             shared_files: false,
             project_boundary: Some(project.clone()),
         };

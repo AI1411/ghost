@@ -10,6 +10,17 @@ use crate::{
     summary::format_byte_count,
 };
 
+pub(crate) fn bind_scope(address: std::net::IpAddr) -> &'static str {
+    let address = address.to_canonical();
+    if address.is_unspecified() {
+        "ALL"
+    } else if address.is_loopback() {
+        "LOCAL"
+    } else {
+        "IP"
+    }
+}
+
 pub fn port_detail_lines(
     listener: &Listener,
     artifacts: &[ArtifactPresentation],
@@ -25,6 +36,11 @@ pub fn port_detail_lines(
             "Endpoint: {}:{} ({:?})",
             key.address, key.port, key.address_family
         ),
+        width,
+    );
+    push_detail_line(
+        &mut lines,
+        &format!("Bind scope: {}", bind_scope(key.address)),
         width,
     );
     push_detail_line(&mut lines, &format!("PID: {}", key.pid), width);
@@ -190,6 +206,7 @@ mod tests {
                 detection_reason: DetectionReason::NodeModulesWithPackageJson,
                 size: ByteCount::Exact(100),
                 latest_modified: Measurement::complete(UNIX_EPOCH + Duration::from_secs(1)),
+                directories: Default::default(),
                 shared_files: false,
                 project_boundary: Some(PathBuf::from(boundary)),
             },

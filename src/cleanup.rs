@@ -496,6 +496,7 @@ mod tests {
             detection_reason: DetectionReason::NodeModulesWithPackageJson,
             size: ByteCount::ZERO,
             latest_modified: Measurement::unknown(),
+            directories: Default::default(),
             shared_files: false,
             project_boundary: None,
         }
@@ -517,6 +518,7 @@ mod tests {
                 value: Some(modified),
                 completeness: Completeness::Complete,
             },
+            directories: Default::default(),
             shared_files: false,
             project_boundary: artifact_path.parent().map(Path::to_path_buf),
         };
@@ -572,6 +574,7 @@ mod tests {
                 detection_reason: DetectionReason::NodeModulesWithPackageJson,
                 size: ByteCount::Exact(1),
                 latest_modified: Measurement::unknown(),
+                directories: Default::default(),
                 shared_files: false,
                 project_boundary: Some(self.project.clone()),
             }
@@ -787,6 +790,7 @@ mod tests {
             detection_reason: DetectionReason::VenvWithPyvenvCfg,
             size: ByteCount::Exact(1),
             latest_modified: Measurement::unknown(),
+            directories: Default::default(),
             shared_files: false,
             project_boundary: None,
         };

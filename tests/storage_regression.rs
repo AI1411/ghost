@@ -183,6 +183,7 @@ fn scan_fixture(request: &ScanRequest, cwd: &Path, home: &Path) -> Vec<Artifact>
                 detection_reason: candidate.detection_reason.clone(),
                 size: measured.size,
                 latest_modified: measured.latest_modified,
+                directories: measured.directories.into(),
                 shared_files: measured.shared_files,
                 project_boundary: None,
             }

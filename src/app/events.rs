@@ -108,6 +108,8 @@ impl AppController {
     ) -> Vec<AppAction> {
         if request_id == self.runtime.ports_request {
             self.ports_scheduler.complete_scan();
+            self.history
+                .observe(&outcome, observed_at, &mut self.interaction.port_history);
         }
         if self.interaction.tab == AppTab::Ports {
             if let Some(selected_key) = self.interaction.selection_key.as_ref() {

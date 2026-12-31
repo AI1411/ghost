@@ -8,7 +8,8 @@ use std::{
 
 use crate::{
     domain::{
-        ByteCount, Completeness, IssueCause, IssueDetail, IssueSource, IssueSubject, Measurement,
+        ByteCount, Completeness, DirectoryUsage, IssueCause, IssueDetail, IssueSource,
+        IssueSubject, Measurement,
     },
     platform::MountTable,
     walk::{ExcludedPath, ExclusionReason},
@@ -40,6 +41,7 @@ impl HardlinkRegistry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeMeasurement {
+    pub directories: Vec<DirectoryUsage>,
     pub size: ByteCount,
     pub latest_modified: Measurement<SystemTime>,
     pub shared_files: bool,
@@ -73,15 +75,25 @@ pub fn measure_tree_with_registry_and_control(
     let mut issues = Vec::new();
     let mut excluded = Vec::new();
     let mut shared_files = false;
-    let mut pending = VecDeque::from([(root.to_path_buf(), true)]);
+    let mut directories = Vec::<DirectoryUsage>::new();
+    let mut pending = VecDeque::from([(root.to_path_buf(), None::<usize>)]);
 
-    while let Some((path, is_root)) = pending.pop_front() {
+    while let Some((path, parent)) = pending.pop_front() {
+        let is_root = parent.is_none();
         if !should_continue(&path) {
+            size_known = false;
+            time_known = false;
+            if let Some(first) = directories.first_mut() {
+                first.total = first.total + ByteCount::Unknown;
+            }
             break;
         }
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
+                if let Some(index) = parent {
+                    directories[index].total = directories[index].total + ByteCount::Unknown;
+                }
                 size_known = false;
                 time_known = false;
                 issues.push(issue_for_path(&path, &error));
@@ -141,12 +153,29 @@ pub fn measure_tree_with_registry_and_control(
         }
 
         if !metadata.is_dir() {
+            if let Some(index) = parent.filter(|_| metadata.is_file() && count_entry) {
+                let dir = &mut directories[index];
+                let bytes = metadata.blocks().saturating_mul(512);
+                dir.direct_files = dir.direct_files.saturating_add(bytes);
+                dir.total = dir.total + ByteCount::Exact(bytes);
+            }
             continue;
         }
 
+        let index = directories.len();
+        if let Some(parent) = parent {
+            directories[parent].children.push(index);
+        }
+        directories.push(DirectoryUsage {
+            name: path.file_name().map(PathBuf::from).unwrap_or_default(),
+            children: Vec::new(),
+            direct_files: 0,
+            total: ByteCount::Exact(metadata.blocks().saturating_mul(512)),
+        });
         let entries = match std::fs::read_dir(&path) {
             Ok(entries) => entries,
             Err(error) => {
+                directories[index].total = directories[index].total + ByteCount::Unknown;
                 size_known = false;
                 time_known = false;
                 issues.push(issue_for_path(&path, &error));
@@ -159,6 +188,7 @@ pub fn measure_tree_with_registry_and_control(
             match entry {
                 Ok(entry) => children.push(entry.path()),
                 Err(error) => {
+                    directories[index].total = directories[index].total + ByteCount::Unknown;
                     size_known = false;
                     time_known = false;
                     issues.push(issue_for_path(&path, &error));
@@ -167,8 +197,18 @@ pub fn measure_tree_with_registry_and_control(
         }
         children.sort_by_key(|child| child.as_os_str().as_encoded_bytes().to_vec());
         for child in children {
-            pending.push_back((child, false));
+            pending.push_back((child, Some(index)));
         }
+    }
+
+    // Breadth-first indices put all children after their parent.
+    for index in (0..directories.len()).rev() {
+        let mut children = std::mem::take(&mut directories[index].children);
+        children.sort_by_key(|&child| std::cmp::Reverse(directories[child].total.lower_bound()));
+        for &child in &children {
+            directories[index].total = directories[index].total + directories[child].total;
+        }
+        directories[index].children = children;
     }
 
     let size = if size_known {
@@ -188,6 +228,7 @@ pub fn measure_tree_with_registry_and_control(
     };
 
     TreeMeasurement {
+        directories,
         size,
         latest_modified,
         shared_files,
@@ -251,6 +292,29 @@ mod tests {
 
     fn allocated(path: &Path) -> u64 {
         std::fs::symlink_metadata(path).expect("metadata").blocks() * 512
+    }
+
+    #[test]
+    fn breakdown_sums_allocations_once_and_sorts_children() {
+        let (_temp, root) = canonical_tempdir();
+        let nested = root.join("debug/deps");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(root.join("aaa")).unwrap();
+        std::fs::write(root.join("direct"), [0; 4096]).unwrap();
+        std::fs::write(nested.join("object"), [1; 65536]).unwrap();
+        std::fs::hard_link(root.join("direct"), nested.join("link")).unwrap();
+        std::os::unix::fs::symlink(&nested, root.join("alias")).unwrap();
+        let report = measure_tree(&root, &MeasureConfig::default());
+        let dirs = &report.directories;
+        assert_eq!(dirs.len(), 4);
+        assert_eq!(dirs[0].total, report.size);
+        assert_eq!(dirs[0].direct_files, allocated(&root.join("direct")));
+        let largest = &dirs[dirs[0].children[0]];
+        assert_eq!(largest.name, Path::new("debug"));
+        assert_eq!(
+            dirs[largest.children[0]].direct_files,
+            allocated(&nested.join("object"))
+        );
     }
 
     #[test]
@@ -321,6 +385,7 @@ mod tests {
 
         assert!(report.excluded.iter().any(|entry| entry.path == git));
         assert!(report.excluded.iter().any(|entry| entry.path == mount));
+        assert!(report.directories[0].children.is_empty());
     }
 
     #[cfg(unix)]
@@ -421,6 +486,10 @@ mod tests {
             + allocated(&open.join("file"))
             + allocated(&closed);
         assert_eq!(report.size, ByteCount::AtLeast(minimum));
+        assert_eq!(report.directories[0].total, report.size);
+        assert!(report.directories.iter().any(
+            |dir| dir.name == Path::new("closed") && matches!(dir.total, ByteCount::AtLeast(_))
+        ));
         assert_eq!(report.latest_modified.completeness, Completeness::Partial);
         assert!(report
             .issues

@@ -33,6 +33,7 @@ fn artifact() -> Artifact {
         detection_reason: DetectionReason::NodeModulesWithPackageJson,
         size: ByteCount::Exact(LARGE_THRESHOLD_BYTES),
         latest_modified: measurement(now() - Duration::from_secs(OLD_THRESHOLD_SECONDS)),
+        directories: Default::default(),
         shared_files: false,
         project_boundary: Some(PathBuf::from("/repo/same")),
     }

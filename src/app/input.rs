@@ -8,6 +8,16 @@ impl AppController {
         viewport_height: usize,
         viewport_width: usize,
     ) -> Vec<AppAction> {
+        if self.interaction.breakdown.is_some() {
+            match input {
+                AppInput::Rescan | AppInput::OpenTab(_) | AppInput::NextTab => {
+                    self.interaction.breakdown = None;
+                }
+                AppInput::ShowHelp | AppInput::ShowDiagnostics | AppInput::Quit => {}
+                _ if self.is_overlay_open() => {}
+                _ => return self.handle_breakdown(input, viewport_height),
+            }
+        }
         if self.interaction.process_stop_review.is_some()
             && !matches!(input, AppInput::Quit | AppInput::Resize)
         {
@@ -34,9 +44,7 @@ impl AppController {
                 return self.handle_selected_input(input, cursor, viewport_height);
             }
         }
-        if (self.interaction.diagnostics_open || self.interaction.help_open)
-            && input == AppInput::Enter
-        {
+        if self.is_overlay_open() && input == AppInput::Enter {
             return Vec::new();
         }
         match input {
@@ -114,13 +122,25 @@ impl AppController {
 
             AppInput::MoveLeft | AppInput::MoveRight => Vec::new(),
             AppInput::ShowDiagnostics => {
+                self.interaction.history_open = false;
                 self.interaction.diagnostics_open = !self.interaction.diagnostics_open;
                 self.interaction.help_open = false;
                 self.interaction.overlay_scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::ShowHelp => {
+                self.interaction.history_open = false;
                 self.interaction.help_open = !self.interaction.help_open;
+                self.interaction.diagnostics_open = false;
+                self.interaction.overlay_scroll = 0;
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
+            AppInput::ShowPortHistory => {
+                if self.interaction.tab != AppTab::Ports || self.interaction.search_editing {
+                    return Vec::new();
+                }
+                self.interaction.history_open = !self.interaction.history_open;
+                self.interaction.help_open = false;
                 self.interaction.diagnostics_open = false;
                 self.interaction.overlay_scroll = 0;
                 vec![AppAction::Render(Box::new(self.snapshot()))]

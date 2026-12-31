@@ -118,6 +118,43 @@ fn goal_lines(
         .collect()
 }
 
+fn breakdown_lines(tree: &crate::app::Breakdown, width: usize, height: usize) -> Vec<String> {
+    let dir = tree.current();
+    let partial = if matches!(dir.total, ByteCount::Exact(_)) {
+        ""
+    } else {
+        "PARTIAL "
+    };
+    let mut lines = vec![
+        format!(
+            "{partial}BREAKDOWN  {}  read only",
+            format_byte_count(dir.total)
+        ),
+        truncate_cells_middle(&sanitize_path_bytes(&tree.path()), width),
+        format!(
+            "Direct files: {}  ·  {} directories",
+            format_byte_count(ByteCount::Exact(dir.direct_files)),
+            dir.children.len()
+        ),
+    ];
+    let page = crate::app::Breakdown::capacity(height);
+    let start = (tree.cursor + 1).saturating_sub(page);
+    for (i, &child) in dir.children.iter().enumerate().skip(start).take(page) {
+        let entry = &tree.dirs[child];
+        let marker = if tree.cursor == i { ">" } else { " " };
+        let name =
+            truncate_cells_middle(&sanitize_path_bytes(&entry.name), width.saturating_sub(18));
+        lines.push(format!(
+            "{marker} {:>13} {name}/",
+            format_byte_count(entry.total)
+        ));
+    }
+    lines
+        .iter()
+        .map(|line| truncate_cells(line, width))
+        .collect()
+}
+
 pub(super) fn storage_text_lines(
     snapshot: &RenderSnapshot,
     width: usize,
@@ -125,6 +162,9 @@ pub(super) fn storage_text_lines(
 ) -> Vec<String> {
     if let Some(goal) = &snapshot.interaction.goal {
         return goal_lines(snapshot, goal, width, height);
+    }
+    if let Some(tree) = &snapshot.interaction.breakdown {
+        return breakdown_lines(tree, width, height);
     }
     if let Some(cursor) = snapshot.interaction.selected_cursor {
         return selected_lines(snapshot, cursor, width, height);

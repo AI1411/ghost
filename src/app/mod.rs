@@ -1,3 +1,5 @@
+mod breakdown;
+pub use breakdown::Breakdown;
 mod cleanup_flow;
 pub(crate) mod comparison;
 mod conditions;
@@ -5,6 +7,7 @@ mod events;
 pub(crate) mod goal;
 mod input;
 mod navigation;
+mod port_history;
 mod process_stop_flow;
 mod projects;
 pub use projects::StorageView;
@@ -55,6 +58,7 @@ pub enum AppInput {
     Rescan,
     NextTab,
     JumpToPorts,
+    ShowPortHistory,
     StartSearch,
     ResetFilters,
     ToggleFilterMode,
@@ -185,6 +189,8 @@ pub struct InteractionState {
     pub filter_modal: bool,
     pub diagnostics_open: bool,
     pub help_open: bool,
+    pub history_open: bool,
+    pub port_history: std::sync::Arc<std::collections::VecDeque<String>>,
     pub overlay_scroll: usize,
     pub selection_key: Option<String>,
     pub scroll: usize,
@@ -195,6 +201,7 @@ pub struct InteractionState {
     pub ports_return: Vec<PortsReturnState>,
     pub cleanup_selections: Vec<CleanupSelection>,
     pub selected_cursor: Option<usize>,
+    pub breakdown: Option<Breakdown>,
     pub cleanup_review: Option<CleanupReviewState>,
     pub process_stop_review: Option<ProcessStopReviewState>,
 }
@@ -261,6 +268,7 @@ fn default_process_stop_executor() -> ProcessStopExecutor {
 
 #[derive(Debug)]
 pub struct AppController {
+    history: port_history::History,
     pub runtime: RuntimeState,
     pub ports_scheduler: PortsPollController,
     artifacts_in_generation: Vec<Artifact>,
@@ -282,6 +290,7 @@ impl AppController {
     pub fn new() -> Self {
         Self {
             runtime: RuntimeState::new(),
+            history: port_history::History::default(),
             ports_scheduler: PortsPollController::new(),
             artifacts_in_generation: Vec::new(),
             volume: None,
@@ -315,6 +324,7 @@ impl AppController {
     pub fn is_overlay_open(&self) -> bool {
         self.interaction.diagnostics_open
             || self.interaction.help_open
+            || self.interaction.history_open
             || self.interaction.cleanup_review.is_some()
             || self.interaction.process_stop_review.is_some()
     }

@@ -17,6 +17,7 @@ impl AppController {
         self.interaction.filter_modal = false;
         self.interaction.diagnostics_open = false;
         self.interaction.help_open = false;
+        self.interaction.history_open = false;
         self.interaction.cleanup_review = None;
         self.interaction.process_stop_review = None;
         self.interaction.overlay_scroll = 0;
@@ -622,6 +623,8 @@ impl AppController {
             self.interaction.selection_key = Some(selected.clone());
             self.interaction.detail_key = Some(selected);
             self.interaction.detail_scroll = 0;
+        } else if let Some(tree) = self.snapshot().detail_breakdown() {
+            self.interaction.breakdown = Some(tree);
         } else if self.interaction.tab == AppTab::Storage && self.interaction.detail_key.is_none() {
             let keys = self.current_storage_keys();
             let selected = match self.interaction.selection_key.as_ref() {
@@ -649,7 +652,11 @@ impl AppController {
             self.interaction.filter_modal = false;
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
-        if self.interaction.diagnostics_open || self.interaction.help_open {
+        if self.interaction.diagnostics_open
+            || self.interaction.help_open
+            || self.interaction.history_open
+        {
+            self.interaction.history_open = false;
             self.interaction.diagnostics_open = false;
             self.interaction.help_open = false;
             self.interaction.overlay_scroll = 0;
