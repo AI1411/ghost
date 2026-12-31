@@ -86,11 +86,15 @@ fn goal_lines(
                 size(result.total),
                 size(target.saturating_sub(result.total))
             ));
-            lines.push(format!(
-                "{} candidates · OLD first, then size",
-                result.items.len()
-            ));
-            lines.push("Estimate only, not guaranteed free space".into());
+            if height >= 9 {
+                lines.push(format!(
+                    "{} candidates · OLD first, then size",
+                    result.items.len()
+                ));
+            }
+            if height >= 8 {
+                lines.push("Estimate only, not guaranteed free space".into());
+            }
             let page = crate::app::goal::Goal::capacity(height);
             let start = goal.scroll.min(result.items.len().saturating_sub(page));
             for (i, item) in result.items.iter().enumerate().skip(start).take(page) {

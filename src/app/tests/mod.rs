@@ -104,6 +104,18 @@ fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
     assert_eq!(result.items.len(), 2);
     assert!(result.items[0].path.starts_with(root.join("large")));
     assert_eq!(snapshot.suggestions(200).unwrap().total, 100);
+    for expected in ["large", "small"] {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 8)).unwrap();
+        terminal
+            .draw(|frame| crate::ui::render_app(frame, &app.snapshot()))
+            .unwrap();
+        let line: String = (0..80)
+            .map(|x| terminal.backend().buffer()[(x, 6)].symbol())
+            .collect();
+        assert!(line.contains(expected), "{line}");
+        app.handle_input(AppInput::MoveDown, 0, 8, 80);
+    }
     snapshot.ports = Observation::InProgress;
     assert!(snapshot.suggestions(10).is_none());
     for input in [
