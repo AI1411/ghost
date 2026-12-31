@@ -86,6 +86,7 @@ impl AppController {
                 vec![AppAction::Render(Box::new(self.snapshot()))]
             }
             AppInput::StartSearch => self.handle_start_search(),
+            AppInput::ResetFilters => self.reset_filters(),
 
             AppInput::JumpToPorts => self.handle_jump_to_ports(),
 

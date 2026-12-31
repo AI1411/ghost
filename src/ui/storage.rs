@@ -1,5 +1,29 @@
 use super::*;
 
+fn empty_storage(snapshot: &RenderSnapshot, lines: &mut Vec<String>) {
+    let total = snapshot.storage_scope_count();
+    match &snapshot.disk {
+        DiskScanStatus::NotStarted => lines.push("Scan not started".into()),
+        DiskScanStatus::InProgress => lines.push("Scanning storage…".into()),
+        DiskScanStatus::Failure { .. } => lines.push("Scan failed · i diagnostics".into()),
+        DiskScanStatus::Partial { .. } => lines.push("Incomplete scan · i diagnostics".into()),
+        DiskScanStatus::Success { .. } if total == 0 => lines.push(
+            match snapshot.interaction.storage_view {
+                crate::app::StorageView::Projects => "No projects detected",
+                crate::app::StorageView::Project { .. } => {
+                    "No artifacts in this project · Esc back"
+                }
+                _ => "No artifacts detected",
+            }
+            .into(),
+        ),
+        _ => {}
+    }
+    if total > 0 {
+        lines.push(shared::no_matches(snapshot, total));
+    }
+}
+
 fn selected_lines(
     snapshot: &RenderSnapshot,
     cursor: usize,
@@ -132,6 +156,9 @@ pub(crate) fn storage_list_layout(
             filtered.len(),
             format_byte_count(filtered_total)
         )];
+        if filtered.is_empty() {
+            empty_storage(snapshot, &mut lines);
+        }
         lines.extend(filtered.iter().skip(scroll).take(capacity).map(|item| {
             artifact_line(
                 item,
@@ -420,7 +447,8 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
     }
     let mut summary = None;
     if rows.is_empty() {
-        lines.push("No matching projects".into());
+        empty_storage(snapshot, &mut lines);
+        return lines;
     }
     let complete = matches!(&snapshot.ports, Observation::Success {value, ..} if value.iter().all(|listener| listener.project_boundary.is_some()));
     let index = selected

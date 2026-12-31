@@ -39,6 +39,23 @@ fn boundary(item: &ArtifactPresentation) -> Option<&Path> {
 }
 
 impl RenderSnapshot {
+    pub(crate) fn storage_scope_count(&self) -> usize {
+        match &self.interaction.storage_view {
+            StorageView::Project { path, .. } => self
+                .artifacts
+                .iter()
+                .filter(|item| boundary(item) == Some(path.as_path()))
+                .count(),
+            StorageView::Projects => self
+                .artifacts
+                .iter()
+                .filter_map(boundary)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            _ => self.artifacts.len(),
+        }
+    }
+
     pub(crate) fn project_rows(&self) -> Vec<ProjectRow<'_>> {
         let mut groups = BTreeMap::new();
         for item in &self.artifacts {
