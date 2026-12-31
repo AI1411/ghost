@@ -248,6 +248,14 @@ fn is_canceled(cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::SeqCst)
 }
 
+fn same_directory(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.symlink_metadata(), b.symlink_metadata()) {
+        (Ok(a), Ok(b)) => a.is_dir() && b.is_dir() && (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
 fn run_disk_worker(
     generation: u64,
     plan: DiskWorkerPlan,
@@ -283,9 +291,7 @@ fn run_disk_worker(
                         crate::platform::inspect_link_free(&standard),
                         crate::platform::LinkInspection::Clear
                     )
-                    && prefix
-                        .canonicalize()
-                        .is_ok_and(|p| standard.canonicalize().is_ok_and(|s| s == p))
+                    && same_directory(&prefix, &standard)
                 {
                     root.path = standard.join(root.path.strip_prefix(prefix).unwrap());
                     break;
@@ -298,7 +304,8 @@ fn run_disk_worker(
             p.file_name().is_some_and(|n| {
                 n == ".git"
                     || (plan.cache_platform == CachePlatform::MacOs
-                        && n.eq_ignore_ascii_case(".git"))
+                        && n.eq_ignore_ascii_case(".git")
+                        && same_directory(p, &p.with_file_name(".git")))
             })
         }) || plan
             .trash_paths
@@ -577,12 +584,13 @@ mod tests {
         plan.cache_platform = CachePlatform::MacOs;
         let path = plan.home.join(".gradle/caches/pkg/.GIT");
         std::fs::create_dir_all(&path).unwrap();
+        let expected = usize::from(!path.with_file_name(".git").exists());
         plan.roots = vec![ScanRoot {
             path,
             explicit: true,
         }];
         let worker = spawn_disk_worker(1, plan, 16);
-        assert_eq!(pop_artifact_count(&worker.queue), 0);
+        assert_eq!(pop_artifact_count(&worker.queue), expected);
         worker.join();
     }
 
