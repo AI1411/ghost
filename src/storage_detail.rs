@@ -25,6 +25,11 @@ pub fn storage_detail_lines(item: &ArtifactPresentation, width: usize) -> Vec<St
         &format!("Kind: {}", category_name(artifact.kind)),
         width,
     );
+    if artifact.detection_reason == DetectionReason::KnownToolCache {
+        if let Some(kind) = crate::cache::cache_kind(&artifact.path) {
+            push_detail_line(&mut lines, &format!("Cache: {kind:?} (read only)"), width);
+        }
+    }
     push_detail_line(
         &mut lines,
         &format!("Size: {}", size_description(artifact.size)),

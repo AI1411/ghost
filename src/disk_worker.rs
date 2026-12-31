@@ -248,6 +248,14 @@ fn is_canceled(cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::SeqCst)
 }
 
+fn same_directory(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.symlink_metadata(), b.symlink_metadata()) {
+        (Ok(a), Ok(b)) => a.is_dir() && b.is_dir() && (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
 fn run_disk_worker(
     generation: u64,
     plan: DiskWorkerPlan,
@@ -263,7 +271,64 @@ fn run_disk_worker(
     let mut inputs = Vec::new();
     let mut measured_bytes = ByteCount::ZERO;
 
-    for root in &plan.roots {
+    let cache_paths = crate::cache::standard_cache_paths(&plan.home, plan.cache_platform);
+    let mut roots = plan.roots.clone();
+    if plan.cache_platform == CachePlatform::MacOs {
+        for root in &mut roots {
+            for (_, cache) in &cache_paths {
+                let depth = root
+                    .path
+                    .components()
+                    .count()
+                    .min(cache.components().count());
+                let prefix: PathBuf = root.path.components().take(depth).collect();
+                let standard: PathBuf = cache.components().take(depth).collect();
+                if prefix != standard
+                    && prefix
+                        .as_os_str()
+                        .eq_ignore_ascii_case(standard.as_os_str())
+                    && matches!(
+                        crate::platform::inspect_link_free(&standard),
+                        crate::platform::LinkInspection::Clear
+                    )
+                    && same_directory(&prefix, &standard)
+                {
+                    root.path = standard.join(root.path.strip_prefix(prefix).unwrap());
+                    break;
+                }
+            }
+        }
+    }
+    for root in &roots {
+        if root.path.ancestors().any(|p| {
+            p.file_name().is_some_and(|n| {
+                n == ".git"
+                    || (plan.cache_platform == CachePlatform::MacOs
+                        && n.eq_ignore_ascii_case(".git")
+                        && same_directory(p, &p.with_file_name(".git")))
+            })
+        }) || plan
+            .trash_paths
+            .iter()
+            .any(|trash| root.path.starts_with(trash))
+        {
+            continue;
+        }
+        if cache_paths.iter().any(|(_, cache)| root.path == *cache) {
+            continue;
+        }
+        if cache_paths
+            .iter()
+            .any(|(_, cache)| root.path.starts_with(cache))
+        {
+            inputs.push(CandidateInput {
+                path: root.path.clone(),
+                kind: ArtifactKind::ToolCache,
+                detection_reason: DetectionReason::KnownToolCache,
+                source: CandidateSource::KnownCache,
+            });
+            continue;
+        }
         let root_detection_issues = RefCell::new(Vec::new());
         let report = walk_root_with_control(
             root,
@@ -306,7 +371,7 @@ fn run_disk_worker(
     for probe in probe_standard_caches(
         &plan.home,
         plan.cache_platform,
-        &plan.roots,
+        &roots,
         plan.mount_table.as_ref(),
     ) {
         match probe.status {
@@ -511,6 +576,68 @@ mod tests {
             }
         }
         artifacts
+    }
+
+    #[test]
+    fn explicit_git_metadata_inside_cache_is_not_a_candidate() {
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        plan.cache_platform = CachePlatform::MacOs;
+        let path = plan.home.join(".gradle/caches/pkg/.GIT");
+        std::fs::create_dir_all(&path).unwrap();
+        let expected = usize::from(!path.with_file_name(".git").exists());
+        plan.roots = vec![ScanRoot {
+            path,
+            explicit: true,
+        }];
+        let worker = spawn_disk_worker(1, plan, 16);
+        assert_eq!(pop_artifact_count(&worker.queue), expected);
+        worker.join();
+    }
+
+    #[test]
+    fn alternate_case_cache_root_on_case_insensitive_volumes() {
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        plan.cache_platform = CachePlatform::MacOs;
+        std::fs::create_dir_all(plan.home.join("Library/pnpm/store")).unwrap();
+        let path = plan.home.join("library/pnpm/store");
+        let expected = usize::from(path.exists());
+        plan.roots = vec![ScanRoot {
+            path,
+            explicit: true,
+        }];
+        let worker = spawn_disk_worker(1, plan, 16);
+        assert_eq!(pop_artifact_count(&worker.queue), expected);
+        worker.join();
+    }
+
+    #[test]
+    fn extra_tool_stores_are_measured_once_and_never_selectable() {
+        for platform in [CachePlatform::MacOs, CachePlatform::Linux] {
+            let fixture = Fixture::new();
+            let mut plan = fixture.plan();
+            plan.cache_platform = platform;
+            for (_, path) in crate::cache::standard_cache_paths(&plan.home, platform)
+                .into_iter()
+                .skip(4)
+            {
+                std::fs::create_dir_all(path.join("node_modules")).unwrap();
+                std::fs::write(path.join("package.json"), "{}").unwrap();
+            }
+            let worker = spawn_disk_worker(1, plan, 16);
+            let mut count = 0;
+            while let Some(event) = worker.queue.pop() {
+                if let DiskWorkerEvent::Artifact { artifact, .. } = event {
+                    if artifact.kind == ArtifactKind::ToolCache {
+                        count += 1;
+                        assert!(!crate::cleanup::cleanup_candidate(&artifact));
+                    }
+                }
+            }
+            worker.join();
+            assert_eq!(count, 4);
+        }
     }
 
     #[test]

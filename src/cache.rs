@@ -30,6 +30,10 @@ pub enum CacheKind {
     Cargo,
     Pip,
     Homebrew,
+    Pnpm,
+    Yarn,
+    Uv,
+    Gradle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,13 +68,26 @@ pub fn standard_cache_paths(home: &Path, platform: CachePlatform) -> Vec<(CacheK
         CachePlatform::MacOs => {
             paths.push((CacheKind::Pip, home.join("Library/Caches/pip")));
             paths.push((CacheKind::Homebrew, home.join("Library/Caches/Homebrew")));
+            paths.push((CacheKind::Pnpm, home.join("Library/pnpm/store")));
+            paths.push((CacheKind::Yarn, home.join("Library/Caches/Yarn")));
         }
         CachePlatform::Linux => {
             paths.push((CacheKind::Pip, home.join(".cache/pip")));
             paths.push((CacheKind::Homebrew, home.join(".cache/Homebrew")));
+            paths.push((CacheKind::Pnpm, home.join(".local/share/pnpm/store")));
+            paths.push((CacheKind::Yarn, home.join(".cache/yarn")));
         }
     }
+    paths.push((CacheKind::Uv, home.join(".cache/uv")));
+    paths.push((CacheKind::Gradle, home.join(".gradle/caches")));
     paths
+}
+
+pub(crate) fn cache_kind(path: &Path) -> Option<CacheKind> {
+    [CachePlatform::Linux, CachePlatform::MacOs]
+        .into_iter()
+        .flat_map(|platform| standard_cache_paths(Path::new(""), platform))
+        .find_map(|(kind, suffix)| path.ends_with(suffix).then_some(kind))
 }
 
 pub fn probe_standard_caches(
@@ -174,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn macos_and_linux_standard_paths_cover_four_tools() {
+    fn macos_and_linux_standard_paths_cover_eight_tools() {
         let home = Path::new("/home/example");
         for (platform, pip, homebrew) in [
             (
@@ -185,7 +202,10 @@ mod tests {
             (CachePlatform::Linux, ".cache/pip", ".cache/Homebrew"),
         ] {
             let paths = standard_cache_paths(home, platform);
-            assert_eq!(paths.len(), 4);
+            assert_eq!(paths.len(), 8);
+            for (kind, path) in &paths {
+                assert_eq!(cache_kind(path), Some(*kind));
+            }
             assert_eq!(paths[0].1, home.join(".npm/_cacache"));
             assert_eq!(paths[1].1, home.join(".cargo/registry/cache"));
             assert_eq!(paths[2].1, home.join(pip));

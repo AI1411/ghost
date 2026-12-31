@@ -8,7 +8,7 @@
 
 ## v0.1 でできること
 
-- ホーム配下または指定した探索範囲にある `node_modules`、`.venv`、`.next`、`target`、既知の npm/Cargo/pip/Homebrew キャッシュを計測する
+- ホーム配下または指定した探索範囲にある `node_modules`、`.venv`、`.next`、`target`、既知の npm/Cargo/pip/Homebrew/pnpm/Yarn/uv/Gradle キャッシュを計測する
 - 自分の TCP LISTEN を IPv4 / IPv6 で列挙し、プロセス・PID・作業場所・稼働時間を表示する
 - 同じプロジェクト境界にある生成物と待受を関連付け、OLD・LARGE・LIVE・DETACHED・PARTIAL を表示する
 - 種類や状態で絞り込み、検索、並べ替え、詳細表示、関連待受への移動、再スキャンを行う
@@ -79,6 +79,8 @@ cargo build --release --locked
 - ファイル内容、プロセスの引数、環境変数は収集しません。パスやプロセス名の制御文字は表示用にエスケープします。
 
 ## OS ごとの前提
+
+キャッシュは読み取り専用で、Storage 詳細から種類を確認できます。追加の計測対象は pnpm（macOS `~/Library/pnpm/store`、Linux `~/.local/share/pnpm/store`）、Yarn Classic（macOS `~/Library/Caches/Yarn`、Linux `~/.cache/yarn`）、uv（`~/.cache/uv`）、Gradle（`~/.gradle/caches`）です。個別設定による移動先は追跡しません。
 
 | OS | 使用する情報源 |
 | --- | --- |
