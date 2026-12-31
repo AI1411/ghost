@@ -8,7 +8,10 @@ impl AppController {
     }
 
     pub(super) fn handle_toggle_filter_mode(&mut self) -> Vec<AppAction> {
-        if self.interaction.tab != AppTab::Storage || self.interaction.detail_key.is_some() {
+        if self.interaction.storage_view == StorageView::Projects
+            || self.interaction.tab != AppTab::Storage
+            || self.interaction.detail_key.is_some()
+        {
             return Vec::new();
         }
         self.interaction.filter_modal = !self.interaction.filter_modal;
@@ -17,6 +20,9 @@ impl AppController {
 
     pub(super) fn handle_cycle_sort(&mut self) -> Vec<AppAction> {
         match self.interaction.tab {
+            AppTab::Storage if self.interaction.storage_view == StorageView::Projects => {
+                return Vec::new()
+            }
             AppTab::Storage => {
                 self.interaction.storage_sort = match self.interaction.storage_sort {
                     StorageSort::SizeDescending => StorageSort::Oldest,
