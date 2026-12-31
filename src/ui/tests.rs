@@ -121,6 +121,21 @@ fn empty_lists_distinguish_in_progress_zero_and_filtered() {
     assert!(ports_text_lines(&snapshot, 80, 24)
         .join("\n")
         .contains("no listeners"));
+    let mut other = presentation(false, 4000);
+    other.artifact.project_boundary = Some("/repo/other".into());
+    snapshot.artifacts.push(other);
+    snapshot.interaction.storage_view = crate::app::StorageView::Projects;
+    assert!(storage_text_lines(&snapshot, 80, 24)
+        .join("\n")
+        .contains("0 of 2"));
+    snapshot.interaction.storage_view = crate::app::StorageView::Project {
+        path: "/repo/app".into(),
+        query: String::new(),
+        scroll: 0,
+    };
+    assert!(storage_text_lines(&snapshot, 80, 24)
+        .join("\n")
+        .contains("0 of 1"));
 }
 
 #[test]
