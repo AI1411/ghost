@@ -133,7 +133,16 @@ pub(super) fn storage_text_lines(
     let max_capacity = storage_list_capacity(height).min(filtered.len()).max(1);
     for capacity in (1..=max_capacity).rev() {
         let lines = build_lines(capacity);
-        if lines.len() <= available_rows {
+        let rows = 1 + lines
+            .iter()
+            .skip(1)
+            .map(|line| {
+                crate::display::cell_width(line)
+                    .div_ceil(width.max(1))
+                    .max(1)
+            })
+            .sum::<usize>();
+        if rows <= available_rows {
             return lines;
         }
     }

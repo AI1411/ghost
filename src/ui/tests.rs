@@ -380,6 +380,11 @@ fn long_selected_path_leaves_room_for_related_listeners() {
     assert!(lines
         .iter()
         .any(|line| line.starts_with("related listeners:")));
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut terminal = Terminal::new(TestBackend::new(40, 24)).unwrap();
+    terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("related listeners: :3000"), "{screen}");
 }
 
 #[test]
