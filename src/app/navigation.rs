@@ -257,23 +257,56 @@ impl AppController {
                 .unwrap_or(0),
         }
     }
+    fn save_origin(&mut self, listener: Option<Listener>) {
+        self.interaction.ports_return.push(PortsReturnState {
+            tab: self.interaction.tab,
+            storage_view: self.interaction.storage_view.clone(),
+            exact_port: self.interaction.exact_port,
+            port_key_filter: self.interaction.port_key_filter.clone(),
+            listener,
+            search: self.interaction.search.clone(),
+            selected_category: self.interaction.selected_category,
+            storage_kind_filters: self.interaction.storage_kind_filters.clone(),
+            storage_state_filters: self.interaction.storage_state_filters.clone(),
+            selection_key: self.interaction.selection_key.clone(),
+            scroll: self.interaction.scroll,
+            detail_key: self.interaction.detail_key.clone(),
+            detail_scroll: self.interaction.detail_scroll,
+        });
+    }
+
     pub(super) fn handle_jump_to_ports(&mut self) -> Vec<AppAction> {
+        if self.interaction.tab == AppTab::Ports {
+            let snapshot = self.snapshot();
+            let Some(listener) = snapshot.related_project() else {
+                return Vec::new();
+            };
+            let Some(path) = listener.project_boundary.clone() else {
+                return Vec::new();
+            };
+            if self.interaction.detail_key.is_none() {
+                self.interaction.selection_key = Some(listener_key(listener));
+            }
+            self.save_origin(Some(listener.clone()));
+            self.interaction.tab = AppTab::Storage;
+            self.interaction.exact_port = None;
+            self.interaction.port_key_filter = None;
+            self.interaction.detail_key = None;
+            self.interaction.detail_scroll = 0;
+            self.missing_listener = None;
+            self.change_storage_view(StorageView::Project {
+                path,
+                list_query: None,
+                scroll: 0,
+            });
+            return vec![AppAction::Render(Box::new(self.snapshot()))];
+        }
         if matches!(self.interaction.tab, AppTab::Overview | AppTab::Storage)
             && !matches!(self.runtime.ports, Observation::Stale { .. })
         {
             let related = self.current_related_port_keys();
             if !related.is_empty() {
-                self.interaction.ports_return.push(PortsReturnState {
-                    tab: self.interaction.tab,
-                    search: self.interaction.search.clone(),
-                    selected_category: self.interaction.selected_category,
-                    storage_kind_filters: self.interaction.storage_kind_filters.clone(),
-                    storage_state_filters: self.interaction.storage_state_filters.clone(),
-                    selection_key: self.interaction.selection_key.clone(),
-                    scroll: self.interaction.scroll,
-                    detail_key: self.interaction.detail_key.clone(),
-                    detail_scroll: self.interaction.detail_scroll,
-                });
+                self.save_origin(None);
                 self.interaction.tab = AppTab::Ports;
                 self.interaction.search.clear();
                 self.interaction.search_edit.clear();
@@ -549,17 +582,7 @@ impl AppController {
                 let Some(selected) = selected else {
                     return Vec::new();
                 };
-                self.interaction.ports_return.push(PortsReturnState {
-                    tab: self.interaction.tab,
-                    search: self.interaction.search.clone(),
-                    selected_category: self.interaction.selected_category,
-                    storage_kind_filters: self.interaction.storage_kind_filters.clone(),
-                    storage_state_filters: self.interaction.storage_state_filters.clone(),
-                    selection_key: self.interaction.selection_key.clone(),
-                    scroll: self.interaction.scroll,
-                    detail_key: self.interaction.detail_key.clone(),
-                    detail_scroll: self.interaction.detail_scroll,
-                });
+                self.save_origin(None);
                 match selected {
                     OverviewSearchRow::Artifact(key) => {
                         self.interaction.tab = AppTab::Storage;
@@ -649,7 +672,7 @@ impl AppController {
         if self.interaction.tab == AppTab::Storage {
             if let StorageView::Project {
                 path,
-                query,
+                list_query: Some(query),
                 scroll,
             } = self.interaction.storage_view.clone()
             {
@@ -669,14 +692,14 @@ impl AppController {
             .ports_return
             .last()
             .is_some_and(|return_state| {
-                self.interaction.search.is_empty() || self.interaction.search == return_state.search
+                self.interaction.search.is_empty()
+                    || (return_state.tab != AppTab::Ports
+                        && self.interaction.search == return_state.search)
             });
         if should_restore {
             if let Some(return_state) = self.interaction.ports_return.pop() {
                 self.interaction.tab = return_state.tab;
-                if return_state.tab == AppTab::Overview {
-                    self.interaction.storage_view = StorageView::Artifacts;
-                }
+                self.interaction.storage_view = return_state.storage_view;
                 self.interaction.search = return_state.search;
                 self.interaction.selected_category = return_state.selected_category;
                 self.interaction.storage_kind_filters = return_state.storage_kind_filters;
@@ -685,8 +708,15 @@ impl AppController {
                 self.interaction.scroll = return_state.scroll;
                 self.interaction.detail_key = return_state.detail_key;
                 self.interaction.detail_scroll = return_state.detail_scroll;
-                self.interaction.port_key_filter = None;
-                self.missing_listener = None;
+                self.interaction.port_key_filter = return_state.port_key_filter;
+                self.interaction.exact_port = return_state.exact_port;
+                self.missing_listener = return_state.listener.filter(|old| {
+                    !self
+                        .runtime
+                        .ports
+                        .value()
+                        .is_some_and(|rows| rows.iter().any(|row| row.key == old.key))
+                });
                 return vec![AppAction::Render(Box::new(self.snapshot()))];
             }
         }

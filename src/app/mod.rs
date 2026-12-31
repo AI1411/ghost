@@ -201,6 +201,10 @@ pub struct InteractionState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortsReturnState {
+    pub storage_view: StorageView,
+    pub exact_port: Option<u16>,
+    pub port_key_filter: Option<Vec<String>>,
+    pub listener: Option<Listener>,
     pub tab: AppTab,
     pub search: String,
     pub selected_category: Option<ArtifactKind>,
