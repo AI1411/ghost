@@ -12,6 +12,7 @@ mod tests;
 pub use cleanup_review::cleanup_review_text_lines;
 pub use diagnostics::diagnostic_text_lines;
 pub use help::help_text_lines;
+pub(crate) use help::wrapped_help;
 use overview::overview_text_lines;
 #[cfg(test)]
 use overview::share_display;
@@ -116,7 +117,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     } else if snapshot.interaction.diagnostics_open {
         lines = diagnostic_text_lines(snapshot, width);
     } else if snapshot.interaction.help_open {
-        lines = help_text_lines();
+        lines = wrapped_help(width);
     }
     if snapshot.interaction.process_stop_review.is_some()
         || snapshot.interaction.cleanup_review.is_some()

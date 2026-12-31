@@ -1,3 +1,10 @@
+pub(crate) fn wrapped_help(width: usize) -> Vec<String> {
+    help_text_lines()
+        .iter()
+        .flat_map(|line| crate::display::wrap_cells(line, width))
+        .collect()
+}
+
 pub fn help_text_lines() -> Vec<String> {
     vec![
         "HELP".to_string(),
@@ -6,6 +13,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  q / Ctrl-C quit".to_string(),
         "  Tab or 1/2/3 move between Overview, Storage, and Ports".to_string(),
         "  Up/Down/PgUp/PgDn move selection or scroll details".to_string(),
+        "  Home/End first/last result or top/bottom of text".to_string(),
         "  Enter open detail or commit search".to_string(),
         "  Esc close detail/help/diagnostics, clear search, or return".to_string(),
         "  r rescan storage and listeners".to_string(),

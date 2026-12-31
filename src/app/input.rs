@@ -115,6 +115,9 @@ impl AppController {
             AppInput::PageUp | AppInput::PageDown => {
                 self.handle_page_move(input, viewport_height, viewport_width)
             }
+            AppInput::Home | AppInput::End => {
+                self.handle_boundary(input == AppInput::End, viewport_height, viewport_width)
+            }
 
             AppInput::Enter => self.handle_enter(),
 

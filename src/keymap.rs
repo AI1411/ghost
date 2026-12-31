@@ -27,6 +27,11 @@ pub(crate) fn map_input(
             _ => AppInput::Other,
         };
     }
+    match code {
+        KeyCode::Home => return AppInput::Home,
+        KeyCode::End => return AppInput::End,
+        _ => {}
+    }
     if overlay_open {
         return match code {
             KeyCode::Char('q') => AppInput::Quit,

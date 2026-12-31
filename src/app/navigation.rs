@@ -37,7 +37,7 @@ impl AppController {
         } else if self.interaction.diagnostics_open {
             crate::ui::diagnostic_text_lines(&snapshot, viewport_width).len()
         } else if self.interaction.help_open {
-            crate::ui::help_text_lines().len()
+            crate::ui::wrapped_help(viewport_width).len()
         } else {
             0
         };
@@ -308,6 +308,49 @@ impl AppController {
             }
         }
         Vec::new()
+    }
+
+    pub(super) fn handle_boundary(
+        &mut self,
+        end: bool,
+        height: usize,
+        width: usize,
+    ) -> Vec<AppAction> {
+        if self.interaction.search_editing || self.interaction.filter_modal {
+            return Vec::new();
+        }
+        if self.is_overlay_open() {
+            self.interaction.overlay_scroll = if end {
+                self.overlay_max_scroll(height, width)
+            } else {
+                0
+            };
+        } else if self.interaction.detail_key.is_some() {
+            self.interaction.detail_scroll = if end {
+                self.detail_max_scroll(height, width)
+            } else {
+                0
+            };
+        } else {
+            let keys = match self.interaction.tab {
+                AppTab::Storage => self.current_storage_keys(),
+                AppTab::Ports => self.current_port_keys(),
+                AppTab::Overview if !self.interaction.active_search().is_empty() => {
+                    overview_search_rows(&self.snapshot())
+                        .iter()
+                        .map(|row| row.key().to_owned())
+                        .collect()
+                }
+                AppTab::Overview => return Vec::new(),
+            };
+            if keys.is_empty() {
+                return Vec::new();
+            }
+            let index = if end { keys.len() - 1 } else { 0 };
+            self.interaction.selection_key = Some(keys[index].clone());
+            self.interaction.scroll = index;
+        }
+        vec![AppAction::Render(Box::new(self.snapshot()))]
     }
 
     pub(super) fn handle_vertical_move(

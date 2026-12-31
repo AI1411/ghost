@@ -39,6 +39,7 @@ cargo build --release --locked
 | --- | --- |
 | `1` / `2` / `3` / `Tab` | Overview / Storage / Ports を開く |
 | `↑` / `↓` / `PageUp` / `PageDown` | 選択や詳細を移動 |
+| `Home` / `End` | 一覧・検索結果や詳細・ヘルプ・診断の先頭／末尾へ移動（対応端末では `Fn+←` / `Fn+→`） |
 | `Enter` | 詳細を開く、検索やフィルタを確定 |
 | `/` | パス・種別・プロセス名・PID・ポートを検索 |
 | `f` | Storage の種類・状態フィルタを編集 |
