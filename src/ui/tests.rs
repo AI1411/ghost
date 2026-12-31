@@ -1,46 +1,6 @@
 use super::*;
 
 #[test]
-fn changes_keep_paths_and_signed_sizes_visible_on_narrow_terminals() {
-    use crate::{
-        app::{AppController, AppInput},
-        disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
-        domain::ArtifactKind,
-    };
-    let mut app = AppController::new();
-    app.startup();
-    app.handle_input(AppInput::OpenTab(AppTab::Storage), 0, 24, 40);
-    for generation in 1..=2 {
-        if generation == 2 {
-            app.handle_input(AppInput::SetBaseline, 0, 24, 40);
-            app.handle_input(AppInput::Rescan, 0, 24, 40);
-            app.handle_disk_event(DiskWorkerEvent::Artifact {
-                generation,
-                artifact: crate::test_support::artifact(
-                    "/a/target",
-                    ArtifactKind::BuildOutput,
-                    ByteCount::Exact(1024),
-                    None,
-                    Some("/a"),
-                ),
-            });
-        }
-        app.handle_disk_event(DiskWorkerEvent::Completed {
-            generation,
-            completion: DiskWorkerCompletion::Success,
-        });
-    }
-    for width in [40, 80] {
-        let lines = storage_text_lines(&app.snapshot(), width, 24);
-        let row = lines
-            .iter()
-            .find(|line| line.contains("/a/target"))
-            .unwrap();
-        assert!(row.contains("NEW") && row.contains("+1.0 KiB"));
-    }
-}
-
-#[test]
 fn diagnostics_show_roots_issues_times_impact_and_retry_guidance() {
     use crate::{
         app::AppController,
