@@ -42,6 +42,7 @@ impl OverviewSearchRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderSnapshot {
+    pub observed_at: SystemTime,
     pub interaction: InteractionState,
     pub disk: crate::runtime::DiskScanStatus,
     pub disk_target_count: usize,

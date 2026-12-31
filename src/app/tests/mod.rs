@@ -618,6 +618,42 @@ fn app_with_related_artifact(listeners: Vec<Listener>) -> AppController {
 }
 
 #[test]
+fn storage_conditions_are_strict_and_local_to_artifacts() {
+    let mut app = app_with_related_artifact(vec![listener(3000, Some("/repo/app"))]);
+    let mut snapshot = app.snapshot();
+    let day = 86400;
+    snapshot.observed_at = T0 + Duration::from_secs(90 * day);
+    snapshot.artifacts[0].artifact.latest_modified = Measurement::complete(T0);
+    snapshot.artifacts[0].artifact.size = ByteCount::Exact(1 << 30);
+    for query in [
+        "age:>90d",
+        "size:>1GiB",
+        "age:",
+        "size:>",
+        "size:>1GB",
+        "age:>2w",
+        "size:>18446744073709551615TiB",
+    ] {
+        snapshot.interaction.search = query.into();
+        assert!(snapshot.visible_artifacts().is_empty(), "{query}");
+    }
+    snapshot.observed_at += Duration::from_secs(1);
+    snapshot.artifacts[0].artifact.size = ByteCount::Exact((1 << 30) + 1);
+    snapshot.interaction.search = "app size:>1GiB 3000 age:>90d".into();
+    assert_eq!(snapshot.visible_artifacts().len(), 1);
+    assert!(overview_search_rows(&snapshot).is_empty());
+    snapshot.artifacts[0].artifact.latest_modified = Measurement::unknown();
+    assert!(snapshot.visible_artifacts().is_empty());
+    snapshot.interaction.search = "size:>1GiB".into();
+    snapshot.artifacts[0].artifact.size = ByteCount::AtLeast(2 << 30);
+    assert!(snapshot.visible_artifacts().is_empty());
+    app.interaction.search = "size:>1GiB".into();
+    assert!(app.current_storage_keys().is_empty());
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.current_storage_keys().len(), 1);
+}
+
+#[test]
 fn reset_keeps_cleanup_sort_and_related_return_without_measuring() {
     let mut app = app_with_related_artifact(vec![listener(1234, Some("/repo/app"))]);
     app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
