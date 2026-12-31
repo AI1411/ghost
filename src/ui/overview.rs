@@ -123,15 +123,15 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
         .cloned()
         .or_else(|| rows.first().map(|row| row.key().to_string()));
     let capacity = list_capacity(height);
-    let scroll = snapshot
-        .interaction
-        .scroll
-        .max(
-            rows.iter()
-                .position(|row| Some(row.key()) == selected_key.as_deref())
-                .map_or(0, |index| (index + 1).saturating_sub(capacity)),
-        )
-        .min(rows.len().saturating_sub(capacity));
+    let selected_index = rows
+        .iter()
+        .position(|row| Some(row.key()) == selected_key.as_deref());
+    let scroll = shared::list_start(
+        snapshot.interaction.scroll,
+        selected_index,
+        rows.len(),
+        capacity,
+    );
     for row in rows.iter().skip(scroll).take(capacity) {
         let marker = if Some(row.key()) == selected_key.as_deref() {
             "›"

@@ -56,11 +56,12 @@ pub(super) fn storage_text_lines(
             .position(|item| artifact_key(&item.artifact.path) == *key)
     });
     let build_lines = |capacity: usize| {
-        let scroll = snapshot
-            .interaction
-            .scroll
-            .max(selected_index.map_or(0, |index| (index + 1).saturating_sub(capacity)))
-            .min(filtered.len().saturating_sub(capacity));
+        let scroll = shared::list_start(
+            snapshot.interaction.scroll,
+            selected_index,
+            filtered.len(),
+            capacity,
+        );
         let mut lines = vec![format!(
             "STORAGE - {filter} - {} items, {} - {} selected",
             filtered.len(),

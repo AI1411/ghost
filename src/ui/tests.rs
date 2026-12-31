@@ -425,6 +425,13 @@ fn narrow_ports_end_keeps_the_last_listener_visible() {
         .unwrap();
     let screen = terminal.backend().to_string();
     assert!(screen.contains("3019") && screen.contains("›"), "{screen}");
+    let mut snapshot = app.snapshot();
+    if let Observation::Success { value, .. } = &mut snapshot.ports {
+        value.push(crate::test_support::listener(2000, 2, "new", None));
+    }
+    assert!(ports_text_lines(&snapshot, 40, 16)
+        .iter()
+        .any(|row| row.starts_with('›') && row.contains("3019")));
 }
 
 #[test]
