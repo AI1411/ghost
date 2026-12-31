@@ -18,7 +18,7 @@ fn editing_header_tracks_each_tab_without_wrapping() {
             input(AppInput::SearchChar(c));
         }
         let line = input(AppInput::SearchBackspace);
-        assert!(line.ends_with("日本▏  Enter apply · Esc cancel"));
+        assert!(line.ends_with("日本▏"));
         assert!(crate::display::cell_width(&line) <= 80);
         assert!(input(AppInput::Escape).ends_with("search: 3"));
         assert_eq!(search_header(&app.snapshot().interaction, 20), "/3");
@@ -246,7 +246,7 @@ fn storage_marks_cleanup_selection_and_ineligible_caches() {
     snapshot.interaction.selected_cursor = Some(0);
     snapshot.artifacts.clear();
     let text = storage_text_lines(&snapshot, 80, 24).join("\n");
-    assert!(text.contains("last known size") && text.contains("Space unselect"));
+    assert!(text.contains("last known size"));
 
     snapshot.interaction.cleanup_selections.clear();
     let mut cache = item.clone();

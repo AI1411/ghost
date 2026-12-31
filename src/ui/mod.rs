@@ -1,5 +1,6 @@
 mod cleanup_review;
 mod diagnostics;
+mod footer;
 mod help;
 mod overview;
 mod ports;
@@ -33,10 +34,7 @@ pub fn clear(frame: &mut Frame<'_>) {
     frame.render_widget(Clear, frame.area());
 }
 
-use ratatui::{
-    text::Line,
-    widgets::{Paragraph, Wrap},
-};
+use ratatui::{text::Line, widgets::Paragraph};
 
 use crate::{
     app::{
@@ -76,15 +74,12 @@ fn search_header(state: &crate::app::InteractionState, width: usize) -> String {
         return truncate_cells(&header, width);
     }
     let full = format!("ghost - {:?} - editing /", state.tab);
-    let hint = "  Enter apply · Esc cancel";
-    let (prefix, suffix) = if width >= cell_width(&full) + cell_width(hint) + 10 {
-        (full.as_str(), hint)
-    } else if width >= 36 {
-        ("/", hint)
+    let prefix = if width >= cell_width(&full) + 10 {
+        full.as_str()
     } else {
-        ("/", "")
+        "/"
     };
-    let budget = width.saturating_sub(cell_width(prefix) + cell_width(suffix) + 1);
+    let budget = width.saturating_sub(cell_width(prefix) + 1);
     let mut remaining = budget;
     let mut start = query.len();
     for (index, cluster) in query.grapheme_indices(true).rev() {
@@ -94,7 +89,7 @@ fn search_header(state: &crate::app::InteractionState, width: usize) -> String {
         remaining = rest;
         start = index;
     }
-    truncate_cells(&format!("{prefix}{}▏{suffix}", &query[start..]), width)
+    truncate_cells(&format!("{prefix}{}▏", &query[start..]), width)
 }
 
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
@@ -130,12 +125,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         Observation::Failure { .. } => "ports: unavailable".to_string(),
         Observation::Stale { value, .. } => format!("ports: {} listeners (stale)", value.len()),
     };
-    let mut lines = vec![
-        search_header(&snapshot.interaction, width),
-        disk,
-        ports,
-        String::new(),
-    ];
+    let mut lines = vec![search_header(&snapshot.interaction, width), disk, ports];
     match snapshot.interaction.tab {
         AppTab::Overview => lines.extend(overview_text_lines(snapshot, width, height)),
         AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
@@ -150,21 +140,45 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
     } else if snapshot.interaction.help_open {
         lines = wrapped_help(width);
     }
+    let mut bottom = vec![footer::key_hints(snapshot, width)];
+    if snapshot
+        .interaction
+        .process_stop_review
+        .as_ref()
+        .is_some_and(|review| matches!(review.phase, ProcessStopReviewPhase::Confirmation))
+        || snapshot
+            .interaction
+            .cleanup_review
+            .as_ref()
+            .is_some_and(|review| review.execution.is_none())
+    {
+        // Review renderers leave the choice row last so it stays outside the scroll area.
+        if let Some(buttons) = lines.pop() {
+            let choices = wrap_cells(&buttons, width);
+            if choices.len() < height.saturating_sub(1) {
+                bottom.splice(0..0, choices);
+            } else {
+                lines.extend(choices);
+            }
+        }
+    }
+    let body_height = height.saturating_sub(bottom.len());
     if snapshot.interaction.process_stop_review.is_some()
         || snapshot.interaction.cleanup_review.is_some()
         || snapshot.interaction.diagnostics_open
         || snapshot.interaction.help_open
     {
-        let visible = detail_capacity(height);
+        let visible = detail_capacity(height).min(body_height);
         let max_scroll = lines.len().saturating_sub(visible);
         lines = lines
             .into_iter()
             .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
             .collect();
     }
+    lines.resize(body_height, String::new());
+    lines.extend(bottom);
     frame.render_widget(
-        Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
-            .wrap(Wrap { trim: false }),
+        Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>()),
         frame.area(),
     );
 }
