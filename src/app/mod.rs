@@ -1,5 +1,6 @@
 mod cleanup_flow;
 pub(crate) mod comparison;
+mod conditions;
 mod events;
 mod input;
 mod navigation;
@@ -395,6 +396,7 @@ impl AppController {
         let entry = cache.as_ref().expect("presentation cache initialized");
 
         RenderSnapshot {
+            observed_at,
             interaction: self.interaction.clone(),
             disk: self.runtime.disk.status.clone(),
             disk_target_count: self.runtime.disk.target_count,

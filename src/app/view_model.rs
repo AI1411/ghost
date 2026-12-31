@@ -42,6 +42,7 @@ impl OverviewSearchRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderSnapshot {
+    pub observed_at: SystemTime,
     pub interaction: InteractionState,
     pub disk: crate::runtime::DiskScanStatus,
     pub disk_target_count: usize,
@@ -324,7 +325,8 @@ pub fn list_capacity(viewport_height: usize) -> usize {
     viewport_height.saturating_sub(7).max(1)
 }
 pub fn ports_list_capacity(viewport_height: usize) -> usize {
-    viewport_height.saturating_sub(8).max(1)
+    // Three global lines, four list headers, selection context and footer.
+    viewport_height.saturating_sub(11).max(1)
 }
 pub fn storage_list_capacity(viewport_height: usize) -> usize {
     viewport_height.saturating_sub(12).max(1)

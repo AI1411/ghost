@@ -21,6 +21,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  b set/update Storage baseline after scan, B clear, d toggle changes".into(),
         "  g toggle projects in Storage; Enter items, Esc return".to_string(),
         "  f edit Storage kind/state filters".to_string(),
+        "  / Storage artifacts: combine text with size:>1GiB age:>90d".into(),
         "  Shift+R reset search and filters in Storage or Ports".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
         "  h show changes across all ports since launch (reliable observations)".into(),
