@@ -93,7 +93,10 @@ impl History {
                         record(format!("STOP PID {pid}"));
                     }
                     for (pid, _) in new.difference(old) {
-                        if old.is_empty() || !unreadable.contains(pid) {
+                        if old.is_empty()
+                            || !unreadable.contains(pid)
+                            || old.iter().any(|(owner, _)| owner == pid)
+                        {
                             record(format!("START PID {pid}"));
                         }
                     }
@@ -159,6 +162,20 @@ mod tests {
         );
         assert_eq!(log.len(), 3);
         assert!(log[0].contains("REPLACED PID 42 -> 44"));
+    }
+
+    #[test]
+    fn pid_reuse_on_shared_socket_is_not_a_read_recovery() {
+        let mut history = History::default();
+        let mut log = Arc::default();
+        let owners = |token| PortsOutcome::Success {
+            listeners: vec![listener(3000, 1, token, None), listener(3000, 2, "b", None)],
+        };
+        history.observe(&owners("a"), SystemTime::UNIX_EPOCH, &mut log);
+        history.previous.as_mut().unwrap().1.insert(1);
+        history.observe(&owners("c"), SystemTime::UNIX_EPOCH, &mut log);
+        assert_eq!(log.len(), 2);
+        assert!(log[0].contains("START PID 1") && log[1].contains("STOP PID 1"));
     }
 
     #[test]
