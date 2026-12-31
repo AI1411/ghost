@@ -92,6 +92,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn boundaries_are_available_in_lists_and_overlays_but_not_editors() {
+        for (code, input) in [
+            (KeyCode::Home, AppInput::Home),
+            (KeyCode::End, AppInput::End),
+        ] {
+            let map = |search, filter, overlay| {
+                map_input(code, KeyModifiers::empty(), search, filter, overlay)
+            };
+            assert_eq!(map(false, false, false), input);
+            assert_eq!(map(false, false, true), input);
+            assert_eq!(map(true, false, false), AppInput::Other);
+            assert_eq!(map(false, true, false), AppInput::Other);
+        }
+    }
+
+    #[test]
     fn search_editing_treats_commands_and_digits_as_text() {
         assert_eq!(
             map_input(
