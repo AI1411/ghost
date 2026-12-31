@@ -11,6 +11,7 @@ pub enum StorageView {
     #[default]
     Artifacts,
     Projects,
+    Changes,
     Project {
         path: PathBuf,
         query: String,
@@ -99,7 +100,7 @@ impl RenderSnapshot {
             .filter(|item| {
                 let in_scope = match &state.storage_view {
                     StorageView::Artifacts => true,
-                    StorageView::Projects => false,
+                    StorageView::Projects | StorageView::Changes => false,
                     StorageView::Project { path, .. } => boundary(item) == Some(path.as_path()),
                 };
                 in_scope

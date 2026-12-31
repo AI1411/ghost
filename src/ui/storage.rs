@@ -89,6 +89,12 @@ pub(crate) fn storage_list_layout(
             storage_list_capacity(height),
         );
     }
+    if snapshot.interaction.storage_view == crate::app::StorageView::Changes {
+        return (
+            comparison_lines(snapshot, width, height),
+            storage_list_capacity(height),
+        );
+    }
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
     } else {
@@ -252,14 +258,17 @@ fn storage_detail_view_lines(
             .iter()
             .find(|item| artifact_key(&item.artifact.path) == *key)
     });
-    let detail = item
-        .map(|item| storage_detail_lines(item, width))
-        .unwrap_or_else(|| {
-            vec![
-                "STORAGE DETAIL".to_string(),
-                "The selected artifact is no longer present.".to_string(),
-            ]
-        });
+    let detail = if snapshot.interaction.storage_view == crate::app::StorageView::Changes {
+        snapshot.change_detail(key.map(String::as_str).unwrap_or_default(), width)
+    } else {
+        item.map(|item| storage_detail_lines(item, width))
+            .unwrap_or_else(|| {
+                vec![
+                    "STORAGE DETAIL".to_string(),
+                    "The selected artifact is no longer present.".to_string(),
+                ]
+            })
+    };
     let capacity = detail_capacity(height);
     let max_scroll = detail.len().saturating_sub(capacity);
     let scroll = snapshot.interaction.detail_scroll.min(max_scroll);
@@ -513,4 +522,148 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         lines.push("Incomplete scan · totals may change".into());
     }
     lines
+}
+
+fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    use crate::app::comparison::Sample;
+    fn sample_text(sample: Sample, absent: &str) -> String {
+        match sample {
+            Sample::Measured(bytes) => format_byte_count(bytes),
+            Sample::Absent => absent.into(),
+            Sample::Unknown => "?".into(),
+        }
+    }
+    let mut lines = vec![
+        "CHANGES - growth desc - Enter detail - r rescan - b reset - B clear - d items".into(),
+    ];
+    match snapshot.disk {
+        DiskScanStatus::InProgress | DiskScanStatus::NotStarted => {
+            lines.push("Waiting for scan completion".into());
+            return lines;
+        }
+        DiskScanStatus::Failure { .. } => {
+            lines.push("Scan failed · baseline retained".into());
+            return lines;
+        }
+        _ => {}
+    }
+    let rows = snapshot.changes();
+    let state = &snapshot.interaction;
+    let compact = width < 60;
+    lines.push(
+        if compact {
+            "  CHANGE       PATH"
+        } else {
+            "        BEFORE        NOW       CHANGE  PATH"
+        }
+        .into(),
+    );
+    if rows.is_empty() {
+        lines.push("No matching artifacts".into());
+    }
+    let start = state.scroll.min(rows.len().saturating_sub(1));
+    for (index, row) in rows
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(storage_list_capacity(height))
+    {
+        let selected = state
+            .selection_key
+            .as_ref()
+            .map_or(index == 0, |key| key == &row.key());
+        let marker = if selected { ">" } else { " " };
+        let delta = row.delta().map_or_else(
+            || "?".into(),
+            |value| {
+                let sign = if value < 0 { "-" } else { "+" };
+                format!(
+                    "{sign}{}",
+                    crate::summary::format_binary_bytes(value.unsigned_abs() as u64)
+                )
+            },
+        );
+        let prefix = if compact {
+            let status = match (row.before, row.after) {
+                (Sample::Absent, _) => "NEW ",
+                (_, Sample::Absent) => "GONE ",
+                _ => "",
+            };
+            format!("{marker} {status}{delta} ")
+        } else {
+            format!(
+                "{marker} {:>11} {:>11} {delta:>12}  ",
+                sample_text(row.before, "NEW"),
+                sample_text(row.after, "GONE")
+            )
+        };
+        let path = truncate_cells_middle(
+            &sanitize_path_bytes(row.path),
+            width.saturating_sub(prefix.len()),
+        );
+        lines.push(format!("{prefix}{path}"));
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn changes_keep_paths_and_signed_sizes_visible_on_narrow_terminals() {
+        use crate::{
+            app::{AppController, AppInput},
+            disk_worker::{DiskWorkerCompletion, DiskWorkerEvent},
+            domain::ArtifactKind,
+        };
+        let mut app = AppController::new();
+        app.startup();
+        app.handle_input(AppInput::OpenTab(AppTab::Storage), 0, 24, 40);
+        for generation in 1..=2 {
+            if generation == 2 {
+                app.handle_input(AppInput::SetBaseline, 0, 24, 40);
+                app.handle_input(AppInput::Rescan, 0, 24, 40);
+                app.handle_disk_event(DiskWorkerEvent::Artifact {
+                    generation,
+                    artifact: crate::test_support::artifact(
+                        "/a/target",
+                        ArtifactKind::BuildOutput,
+                        ByteCount::Exact(1024),
+                        None,
+                        Some("/a"),
+                    ),
+                });
+            }
+            app.handle_disk_event(DiskWorkerEvent::Completed {
+                generation,
+                completion: DiskWorkerCompletion::Success,
+            });
+        }
+        for width in [40, 80] {
+            let lines = storage_text_lines(&app.snapshot(), width, 24);
+            let row = lines
+                .iter()
+                .find(|line| line.contains("/a/target"))
+                .unwrap();
+            assert!(row.contains("NEW") && row.contains("+1.0 KiB"));
+        }
+        app.handle_input(AppInput::SetBaseline, 0, 24, 40);
+        app.handle_input(AppInput::Rescan, 0, 24, 40);
+        app.handle_disk_event(DiskWorkerEvent::Completed {
+            generation: 3,
+            completion: DiskWorkerCompletion::Success,
+        });
+        app.handle_input(AppInput::Enter, 0, 24, 40);
+        let detail = storage_text_lines(&app.snapshot(), 40, 24).join("\n");
+        assert!(
+            detail.contains("/a/target") && detail.contains("Now: absent"),
+            "{detail}"
+        );
+        app.handle_input(AppInput::StartSearch, 0, 24, 40);
+        app.handle_input(AppInput::SearchChar('z'), 0, 24, 40);
+        app.handle_input(AppInput::Enter, 0, 24, 40);
+        let results = app.snapshot();
+        assert!(results.interaction.detail_key.is_none());
+        assert!(results.changes().is_empty());
+    }
 }
