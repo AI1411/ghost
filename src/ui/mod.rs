@@ -128,56 +128,28 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         Observation::Failure { .. } => "ports: unavailable".to_string(),
         Observation::Stale { value, .. } => format!("ports: {} listeners (stale)", value.len()),
     };
-    let mut lines = vec![search_header(&snapshot.interaction, width), disk, ports];
-    match snapshot.interaction.tab {
-        AppTab::Overview => lines.extend(overview_text_lines(snapshot, width, height)),
-        AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
-        AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
-    }
-    if snapshot.interaction.process_stop_review.is_some() {
-        lines = process_stop_review_text_lines(snapshot, width);
-    } else if snapshot.interaction.cleanup_review.is_some() {
-        lines = cleanup_review_text_lines(snapshot, width);
-    } else if snapshot.interaction.diagnostics_open {
-        lines = diagnostic_text_lines(snapshot, width);
-    } else if snapshot.interaction.help_open {
-        lines = wrapped_help(width);
-    }
-    let mut bottom = vec![footer::key_hints(snapshot, width)];
-    if snapshot
-        .interaction
-        .process_stop_review
-        .as_ref()
-        .is_some_and(|review| matches!(review.phase, ProcessStopReviewPhase::Confirmation))
-        || snapshot
-            .interaction
-            .cleanup_review
-            .as_ref()
-            .is_some_and(|review| review.execution.is_none())
+    let (mut lines, mut bottom) = if let Some(mut overlay) = overlay_layout(snapshot, width, height)
     {
-        // Review renderers leave the choice row last so it stays outside the scroll area.
-        if let Some(buttons) = lines.pop() {
-            let choices = wrap_cells(&buttons, width);
-            if choices.len() < height.saturating_sub(1) {
-                bottom.splice(0..0, choices);
-            } else {
-                lines.extend(choices);
-            }
+        let scroll = snapshot.interaction.overlay_scroll.min(overlay.max_scroll);
+        overlay.lines.drain(..scroll);
+        (overlay.lines, overlay.choices)
+    } else {
+        let mut lines = vec![search_header(&snapshot.interaction, width), disk, ports];
+        match snapshot.interaction.tab {
+            AppTab::Overview => lines.extend(overview_text_lines(snapshot, width, height)),
+            AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
+            AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
         }
-    }
+        (lines, Vec::new())
+    };
+    bottom.push(footer::key_hints(snapshot, width));
     let body_height = height.saturating_sub(bottom.len());
-    if snapshot.interaction.process_stop_review.is_some()
-        || snapshot.interaction.cleanup_review.is_some()
-        || snapshot.interaction.diagnostics_open
-        || snapshot.interaction.help_open
+    if snapshot.interaction.process_stop_review.is_none()
+        && snapshot.interaction.cleanup_review.is_none()
+        && !snapshot.interaction.diagnostics_open
+        && !snapshot.interaction.help_open
+        && snapshot.interaction.detail_key.is_none()
     {
-        let visible = detail_capacity(height).min(body_height);
-        let max_scroll = lines.len().saturating_sub(visible);
-        lines = lines
-            .into_iter()
-            .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
-            .collect();
-    } else if snapshot.interaction.detail_key.is_none() {
         let header_rows = match snapshot.interaction.tab {
             AppTab::Storage => 1,
             AppTab::Ports => 4,
@@ -204,4 +176,51 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         Paragraph::new(bottom.into_iter().map(Line::from).collect::<Vec<_>>()),
         footer,
     );
+}
+
+pub(crate) struct OverlayLayout {
+    lines: Vec<String>,
+    choices: Vec<String>,
+    pub(crate) max_scroll: usize,
+}
+
+pub(crate) fn overlay_layout(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> Option<OverlayLayout> {
+    let state = &snapshot.interaction;
+    let (mut lines, has_choices) = if let Some(review) = &state.process_stop_review {
+        (
+            process_stop_review_text_lines(snapshot, width),
+            matches!(review.phase, ProcessStopReviewPhase::Confirmation),
+        )
+    } else if let Some(review) = &state.cleanup_review {
+        (
+            cleanup_review_text_lines(snapshot, width),
+            review.execution.is_none(),
+        )
+    } else if state.diagnostics_open {
+        (diagnostic_text_lines(snapshot, width), false)
+    } else if state.help_open {
+        (wrapped_help(width), false)
+    } else {
+        return None;
+    };
+    let mut choices = Vec::new();
+    if has_choices {
+        if let Some(buttons) = lines.pop() {
+            choices = wrap_cells(&buttons, width);
+            if choices.len() >= height.saturating_sub(1) {
+                lines.append(&mut choices);
+            }
+        }
+    }
+    let visible = detail_capacity(height).min(height.saturating_sub(1 + choices.len()));
+    let max_scroll = lines.len().saturating_sub(visible);
+    Some(OverlayLayout {
+        lines,
+        choices,
+        max_scroll,
+    })
 }

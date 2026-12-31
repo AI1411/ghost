@@ -205,6 +205,14 @@ fn footer_tracks_modes_and_keeps_long_review_choices_visible() {
     let (buttons, hints) = draw(&snapshot, 80);
     assert!(buttons.contains("› Cancel") && buttons.contains("Move unavailable"));
     assert!(hints.contains("c verify again") && !hints.contains("confirm"));
+    for _ in 0..50 {
+        app.handle_input(AppInput::PageDown, 0, 4, 13);
+    }
+    let mut tiny = Terminal::new(TestBackend::new(13, 4)).unwrap();
+    tiny.draw(|frame| render_app(frame, &app.snapshot()))
+        .unwrap();
+    let last = tiny.backend().to_string();
+    assert!(last.contains("hold"), "{last}");
 }
 
 #[test]
