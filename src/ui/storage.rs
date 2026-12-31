@@ -419,7 +419,15 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
     }
     let rows = snapshot.changes();
     let state = &snapshot.interaction;
-    lines.push("        BEFORE        NOW       CHANGE  PATH".into());
+    let compact = width < 60;
+    lines.push(
+        if compact {
+            "  CHANGE       PATH"
+        } else {
+            "        BEFORE        NOW       CHANGE  PATH"
+        }
+        .into(),
+    );
     if rows.is_empty() {
         lines.push("No matching artifacts".into());
     }
@@ -444,11 +452,20 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
                 )
             },
         );
-        let prefix = format!(
-            "{marker} {:>11} {:>11} {delta:>12}  ",
-            sample_text(row.before, "NEW"),
-            sample_text(row.after, "GONE")
-        );
+        let prefix = if compact {
+            let status = match (row.before, row.after) {
+                (Sample::Absent, _) => "NEW ",
+                (_, Sample::Absent) => "GONE ",
+                _ => "",
+            };
+            format!("{marker} {status}{delta} ")
+        } else {
+            format!(
+                "{marker} {:>11} {:>11} {delta:>12}  ",
+                sample_text(row.before, "NEW"),
+                sample_text(row.after, "GONE")
+            )
+        };
         let path = truncate_cells_middle(
             &sanitize_path_bytes(row.path),
             width.saturating_sub(prefix.len()),
