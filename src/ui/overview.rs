@@ -41,8 +41,18 @@ pub(super) fn overview_text_lines(
         format!("TCP listeners {listeners}{stale}{detached}"),
         String::new(),
         "STORAGE".to_string(),
-        "CATEGORY       SHARE OF DEV FILES      SIZE        PATHS  OLD".to_string(),
+        if width < 80 {
+            "CATEGORY              SIZE PATHS"
+        } else if width < 104 {
+            "CATEGORY              SIZE PATHS  OLD"
+        } else {
+            "CATEGORY       SHARE OF DEV FILES      SIZE        PATHS  OLD"
+        }
+        .to_string(),
     ];
+    if height < 16 {
+        lines.remove(4);
+    }
     lines.extend(overview.categories.iter().map(|category| {
         let marker = if category.kind == overview.selected_category {
             ">"
@@ -123,10 +133,15 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
         .cloned()
         .or_else(|| rows.first().map(|row| row.key().to_string()));
     let capacity = list_capacity(height);
-    let scroll = snapshot
-        .interaction
-        .scroll
-        .min(rows.len().saturating_sub(1));
+    let selected_index = rows
+        .iter()
+        .position(|row| Some(row.key()) == selected_key.as_deref());
+    let scroll = shared::list_start(
+        snapshot.interaction.scroll,
+        selected_index,
+        rows.len(),
+        capacity,
+    );
     for row in rows.iter().skip(scroll).take(capacity) {
         let marker = if Some(row.key()) == selected_key.as_deref() {
             "›"

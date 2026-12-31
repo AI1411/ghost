@@ -39,6 +39,7 @@ cargo build --release --locked
 | --- | --- |
 | `1` / `2` / `3` / `Tab` | Overview / Storage / Ports を開く |
 | `↑` / `↓` / `PageUp` / `PageDown` | 選択や詳細を移動 |
+| `Home` / `End` | 一覧・検索結果や詳細・ヘルプ・診断の先頭／末尾へ移動（対応端末では `Fn+←` / `Fn+→`） |
 | `Enter` | 詳細を開く、検索やフィルタを確定 |
 | `/` | パス・種別・プロセス名・PID・ポートを検索 |
 | `g` | Storage でプロジェクト別の合計容量・整理候補容量・待受ポートを表示。Enter で内訳、Esc で元の行、g で通常一覧へ戻る |
@@ -47,6 +48,7 @@ cargo build --release --locked
 | `s` | Storage / Ports の並べ替えを切り替える |
 | `p` | Storage または Overview から関連する待受へ移動 |
 | `Space` | 整理対象の選択を切り替える |
+| `v` | Storage で絞り込み外も含めて選択済みだけを表示。`Space` で解除、`Esc` で元の一覧へ |
 | `c` | 選択した整理対象の確認画面を開く |
 | `x` | 選択した待受プロセスの終了確認を開く |
 | `r` | ディスクと待受を再スキャン |

@@ -254,6 +254,95 @@ fn overview_selects_largest_category_and_enter_filters_storage() {
 }
 
 #[test]
+fn home_end_follow_filtered_order_and_leave_selection_under_overlays() {
+    let mut app = AppController::new();
+    app.startup();
+    app.switch_tab(AppTab::Storage);
+    assert!(app.handle_input(AppInput::End, 0, 24, 80).is_empty());
+    let items = (0..40)
+        .map(|n| {
+            artifact(
+                &format!("/repo/{n:02}/target"),
+                None,
+                ByteCount::Exact(n),
+                0,
+            )
+        })
+        .collect();
+    add_artifacts_and_complete(&mut app, items);
+    app.interaction.search = "/repo/1".into();
+    for tab in [AppTab::Storage, AppTab::Overview] {
+        app.switch_tab(tab);
+        app.handle_input(AppInput::End, 0, 24, 80);
+        assert_eq!(app.interaction.scroll, 0);
+        app.handle_input(AppInput::End, 0, 8, 80);
+        assert_eq!(app.interaction.scroll, 9);
+        let key = app.interaction.selection_key.clone();
+        app.handle_input(AppInput::Resize, 0, 12, 60);
+        assert_eq!(app.interaction.selection_key, key);
+        app.handle_input(AppInput::ShowHelp, 0, 12, 60);
+        app.handle_input(AppInput::End, 0, 12, 60);
+        assert_eq!(
+            app.interaction.overlay_scroll,
+            app.overlay_max_scroll(12, 60)
+        );
+        app.handle_input(AppInput::Home, 0, 12, 60);
+        assert_eq!(app.interaction.overlay_scroll, 0);
+        assert_eq!(app.interaction.selection_key, key);
+        app.handle_input(AppInput::Escape, 0, 12, 60);
+        app.handle_input(AppInput::Home, 0, 12, 60);
+        assert_eq!(app.interaction.scroll, 0);
+        assert_ne!(app.interaction.selection_key, key);
+    }
+}
+
+#[test]
+fn home_end_scroll_details_and_handle_a_single_port() {
+    let server = listener(3000, None);
+    let mut app = app_with_related_artifact(vec![server.clone()]);
+    app.switch_tab(AppTab::Ports);
+    for input in [AppInput::End, AppInput::Home] {
+        app.handle_input(input, 0, 10, 60);
+        assert_eq!(app.interaction.selection_key, Some(listener_key(&server)));
+    }
+    app.handle_input(AppInput::Enter, 0, 10, 60);
+    app.handle_input(AppInput::End, 0, 10, 60);
+    assert!(app.interaction.detail_scroll > 0);
+    assert_eq!(app.interaction.detail_scroll, app.detail_max_scroll(10, 60));
+    app.handle_input(AppInput::Home, 0, 10, 60);
+    assert_eq!(app.interaction.detail_scroll, 0);
+}
+
+#[test]
+fn storage_pages_use_the_visible_row_count_after_wrapping() {
+    let mut app = AppController::new();
+    app.startup();
+    let items = (0..40)
+        .map(|n| {
+            artifact(
+                &format!("/repo/{}/project-{n:02}/target", "long".repeat(20)),
+                None,
+                ByteCount::Exact(n),
+                0,
+            )
+        })
+        .collect();
+    add_artifacts_and_complete(&mut app, items);
+    app.switch_tab(AppTab::Storage);
+    let keys = app.current_storage_keys();
+    let (_, page) = crate::ui::storage_list_layout(&app.snapshot(), 40, 24);
+    assert!(page < storage_list_capacity(24));
+    for (input, index) in [
+        (AppInput::PageDown, page),
+        (AppInput::PageDown, 2 * page),
+        (AppInput::PageUp, page),
+    ] {
+        app.handle_input(input, 0, 24, 40);
+        assert_eq!(app.interaction.selection_key.as_ref(), Some(&keys[index]));
+    }
+}
+
+#[test]
 fn storage_and_ports_lists_can_scroll_to_later_rows() {
     let mut app = AppController::new();
     app.startup();

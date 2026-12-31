@@ -2,6 +2,7 @@ use super::*;
 
 impl AppController {
     pub(super) fn switch_tab(&mut self, tab: AppTab) {
+        self.interaction.selected_cursor = None;
         self.interaction.tab = tab;
         self.interaction.storage_view = StorageView::Artifacts;
         self.interaction.selected_category = None;
@@ -38,7 +39,7 @@ impl AppController {
         } else if self.interaction.diagnostics_open {
             crate::ui::diagnostic_text_lines(&snapshot, viewport_width).len()
         } else if self.interaction.help_open {
-            crate::ui::help_text_lines().len()
+            crate::ui::wrapped_help(viewport_width).len()
         } else {
             0
         };
@@ -302,6 +303,54 @@ impl AppController {
         Vec::new()
     }
 
+    pub(super) fn handle_boundary(
+        &mut self,
+        end: bool,
+        height: usize,
+        width: usize,
+    ) -> Vec<AppAction> {
+        if self.interaction.search_editing || self.interaction.filter_modal {
+            return Vec::new();
+        }
+        if self.is_overlay_open() {
+            self.interaction.overlay_scroll = if end {
+                self.overlay_max_scroll(height, width)
+            } else {
+                0
+            };
+        } else if self.interaction.detail_key.is_some() {
+            self.interaction.detail_scroll = if end {
+                self.detail_max_scroll(height, width)
+            } else {
+                0
+            };
+        } else {
+            let keys = match self.interaction.tab {
+                AppTab::Storage => self.current_storage_keys(),
+                AppTab::Ports => self.current_port_keys(),
+                AppTab::Overview if !self.interaction.active_search().is_empty() => {
+                    overview_search_rows(&self.snapshot())
+                        .iter()
+                        .map(|row| row.key().to_owned())
+                        .collect()
+                }
+                AppTab::Overview => return Vec::new(),
+            };
+            if keys.is_empty() {
+                return Vec::new();
+            }
+            let index = if end { keys.len() - 1 } else { 0 };
+            self.interaction.selection_key = Some(keys[index].clone());
+            let capacity = match self.interaction.tab {
+                AppTab::Storage => storage_list_capacity(height),
+                AppTab::Ports => ports_list_capacity(height),
+                AppTab::Overview => list_capacity(height),
+            };
+            self.interaction.scroll = (index + 1).saturating_sub(capacity);
+        }
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
     pub(super) fn handle_vertical_move(
         &mut self,
         input: AppInput,
@@ -437,7 +486,7 @@ impl AppController {
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
         let page = if self.interaction.tab == AppTab::Storage {
-            storage_list_capacity(viewport_height)
+            crate::ui::storage_list_layout(&self.snapshot(), viewport_width, viewport_height).1
         } else {
             ports_list_capacity(viewport_height)
         };
@@ -462,15 +511,10 @@ impl AppController {
                 current.saturating_sub(page)
             };
             self.interaction.selection_key = Some(keys[next].clone());
-            let visible_rows = if self.interaction.tab == AppTab::Storage {
-                storage_list_capacity(viewport_height)
-            } else {
-                ports_list_capacity(viewport_height)
-            };
             if self.interaction.tab == AppTab::Ports || next < self.interaction.scroll {
                 self.interaction.scroll = next;
-            } else if next >= self.interaction.scroll + visible_rows {
-                self.interaction.scroll = next + 1 - visible_rows;
+            } else if next >= self.interaction.scroll + page {
+                self.interaction.scroll = next + 1 - page;
             }
         } else {
             let max_scroll = self.current_list_len().saturating_sub(1);
