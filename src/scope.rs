@@ -32,11 +32,18 @@ fn within(path: &Path, root: &Path) -> bool {
     }
     use std::os::unix::fs::MetadataExt;
     let prefix: PathBuf = path.components().take(root.components().count()).collect();
-    if !prefix.as_os_str().eq_ignore_ascii_case(root.as_os_str()) {
+    if prefix.components().count() != root.components().count()
+        || (prefix.as_os_str().is_ascii()
+            && root.as_os_str().is_ascii()
+            && !prefix.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+    {
         return false;
     }
     if !matches!(
         crate::platform::inspect_link_free(root),
+        LinkInspection::Clear
+    ) || !matches!(
+        crate::platform::inspect_link_free(&prefix),
         LinkInspection::Clear
     ) {
         return false;
@@ -259,6 +266,18 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().canonicalize().expect("canonical tempdir");
         (temp, root)
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn unicode_aliases_follow_the_volume_case_rules() {
+        let (_temp, root) = canonical_tempdir();
+        let folder = root.join("Äpp");
+        std::fs::create_dir_all(folder.join("target/tmp")).unwrap();
+        let alias = root.join("äpp");
+        let set = PathSet::new(&[alias.join("target/tmp")], &root);
+        assert_eq!(set.contains(&folder.join("target/tmp")), alias.exists());
+        assert_eq!(set.overlaps(&folder.join("target")), alias.exists());
     }
 
     #[test]
