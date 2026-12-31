@@ -13,6 +13,23 @@ fn bytes(count: ByteCount) -> Value {
     json!({"bytes":count.lower_bound(),"exact":matches!(count,ByteCount::Exact(_))})
 }
 
+fn unix_seconds(time: std::time::SystemTime) -> i64 {
+    match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_secs() as i64,
+        Err(error) => {
+            let before = error.duration();
+            (-i128::from(before.as_secs()) - i128::from(before.subsec_nanos() != 0)) as i64
+        }
+    }
+}
+
+#[test]
+fn timestamps_before_epoch_round_down() {
+    use std::time::{Duration, UNIX_EPOCH};
+    assert_eq!(unix_seconds(UNIX_EPOCH - Duration::from_millis(500)), -1);
+    assert_eq!(unix_seconds(UNIX_EPOCH - Duration::from_secs(10)), -10);
+}
+
 fn issue(item: &IssueDetail) -> Value {
     let subject = match &item.subject {
         IssueSubject::Path(path) => json!({"path":path.to_string_lossy()}),
@@ -46,7 +63,7 @@ pub fn write(request: ScanRequest, mut output: impl Write) -> io::Result<i32> {
                 artifacts.push(json!({
                     "path":a.path.to_string_lossy(), "kind":format!("{:?}",a.kind),
                     "size":bytes(a.size), "shared_files":a.shared_files,
-                    "modified_unix":a.latest_modified.value.and_then(|v|v.duration_since(std::time::UNIX_EPOCH).ok()).map(|v|v.as_secs()),
+                    "modified_unix":a.latest_modified.value.map(unix_seconds),
                     "modified_complete":a.latest_modified.completeness==crate::domain::Completeness::Complete
                 }));
             }
