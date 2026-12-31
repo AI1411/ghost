@@ -1,3 +1,5 @@
+mod breakdown;
+pub use breakdown::Breakdown;
 mod cleanup_flow;
 pub(crate) mod comparison;
 mod conditions;
@@ -196,6 +198,7 @@ pub struct InteractionState {
     pub ports_return: Vec<PortsReturnState>,
     pub cleanup_selections: Vec<CleanupSelection>,
     pub selected_cursor: Option<usize>,
+    pub breakdown: Option<Breakdown>,
     pub cleanup_review: Option<CleanupReviewState>,
     pub process_stop_review: Option<ProcessStopReviewState>,
 }

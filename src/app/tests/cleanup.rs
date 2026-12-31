@@ -218,6 +218,7 @@ fn cleanup_fixture(size: ByteCount) -> CleanupFixture {
         detection_reason: DetectionReason::NodeModulesWithPackageJson,
         size,
         latest_modified: Measurement::complete(T0),
+        directories: Default::default(),
         shared_files: false,
         project_boundary: Some(project.clone()),
     };

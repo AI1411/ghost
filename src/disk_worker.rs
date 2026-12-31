@@ -358,6 +358,7 @@ fn run_disk_worker(
             detection_reason: candidate.detection_reason.clone(),
             size: measured.size,
             latest_modified: measured.latest_modified,
+            directories: measured.directories.into(),
             shared_files: measured.shared_files,
             project_boundary: candidate.path.parent().and_then(|parent| {
                 match boundary_finder.find(parent, plan.mount_table.as_ref()) {

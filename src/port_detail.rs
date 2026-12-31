@@ -206,6 +206,7 @@ mod tests {
                 detection_reason: DetectionReason::NodeModulesWithPackageJson,
                 size: ByteCount::Exact(100),
                 latest_modified: Measurement::complete(UNIX_EPOCH + Duration::from_secs(1)),
+                directories: Default::default(),
                 shared_files: false,
                 project_boundary: Some(PathBuf::from(boundary)),
             },

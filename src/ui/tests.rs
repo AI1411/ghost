@@ -260,6 +260,7 @@ fn japanese_artifact_app() -> crate::app::AppController {
                 value: Some(SystemTime::now() - Duration::from_secs(86_400)),
                 completeness: Completeness::Complete,
             },
+            directories: Default::default(),
             shared_files: false,
             project_boundary: None,
         },
@@ -447,6 +448,7 @@ fn presentation(live: bool, port: u16) -> crate::app::ArtifactPresentation {
         detection_reason: DetectionReason::NodeModulesWithPackageJson,
         size: ByteCount::Exact(2 * 1024 * 1024 * 1024),
         latest_modified: Measurement::complete(UNIX_EPOCH),
+        directories: Default::default(),
         shared_files: false,
         project_boundary: Some(PathBuf::from("/repo/app")),
     };
@@ -535,6 +537,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             cleanup_selections: Vec::new(),
             cleanup_review: None,
             selected_cursor: None,
+            breakdown: None,
             process_stop_review: None,
         },
         disk: DiskScanStatus::NotStarted,

@@ -455,6 +455,50 @@ fn storage_selection_follows_the_visible_filtered_rows() {
 }
 
 #[test]
+fn storage_breakdown_is_read_only_and_restores_parent_and_detail() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["debug/deps", "release"] {
+        std::fs::create_dir_all(tmp.path().join(name)).unwrap();
+    }
+    let mut item = artifact("/repo/target", Some("/repo"), ByteCount::ZERO, 0);
+    item.directories = crate::measure::measure_tree(tmp.path(), &Default::default())
+        .directories
+        .into();
+    let mut app = AppController::new();
+    app.startup();
+    app.handle_disk_event(DiskWorkerEvent::Artifact {
+        generation: 1,
+        artifact: item,
+    });
+    app.interaction.tab = AppTab::Storage;
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    let detail = app.interaction.clone();
+    for input in [
+        AppInput::Enter,
+        AppInput::End,
+        AppInput::Enter,
+        AppInput::ToggleCleanupSelection,
+        AppInput::OpenCleanupReview,
+        AppInput::Escape,
+    ] {
+        app.handle_input(input, 0, 24, 80);
+    }
+    assert_eq!(app.interaction.breakdown.as_ref().unwrap().cursor, 1);
+    for shortcut in [AppInput::ShowDiagnostics, AppInput::ShowHelp] {
+        app.handle_input(shortcut, 0, 24, 80);
+        assert!(app.is_overlay_open());
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.breakdown.as_ref().unwrap().cursor, 1);
+    }
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.interaction, detail);
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    app.handle_input(AppInput::NextTab, 0, 24, 80);
+    assert!(app.interaction.breakdown.is_none());
+    assert_eq!(app.interaction.tab, AppTab::Ports);
+}
+
+#[test]
 fn storage_detail_scrolls_to_the_end_and_escape_restores_selection() {
     let mut app = AppController::new();
     app.startup();

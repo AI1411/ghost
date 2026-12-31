@@ -197,7 +197,16 @@ pub enum DetectionReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryUsage {
+    pub name: PathBuf,
+    pub children: Vec<usize>,
+    pub direct_files: u64,
+    pub total: ByteCount,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artifact {
+    pub directories: std::sync::Arc<[DirectoryUsage]>,
     pub path: PathBuf,
     pub kind: ArtifactKind,
     pub detection_reason: DetectionReason,
@@ -355,6 +364,7 @@ mod tests {
             detection_reason: DetectionReason::NodeModulesWithPackageJson,
             size: ByteCount::Unknown,
             latest_modified: Measurement::complete(UNIX_EPOCH),
+            directories: Default::default(),
             shared_files: false,
             project_boundary: Some(PathBuf::from("/tmp/project")),
         };
