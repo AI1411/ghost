@@ -90,6 +90,23 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             }
             keys.push("Esc clear search");
         }
+        AppTab::Storage if state.storage_view == crate::app::StorageView::Changes => {
+            if snapshot.changes().iter().any(|row| {
+                state
+                    .selection_key
+                    .as_ref()
+                    .is_none_or(|key| row.key() == *key)
+            }) {
+                keys.push("Enter detail");
+            }
+            keys.extend(["d items", "r rescan", "B clear"]);
+            if matches!(
+                snapshot.disk,
+                DiskScanStatus::Success { .. } | DiskScanStatus::Partial { .. }
+            ) {
+                keys.push("b reset baseline");
+            }
+        }
         AppTab::Storage if state.storage_view == crate::app::StorageView::Projects => {
             if snapshot.project_rows().iter().any(|row| {
                 state

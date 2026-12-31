@@ -528,9 +528,7 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
             Sample::Unknown => "?".into(),
         }
     }
-    let mut lines = vec![
-        "CHANGES - growth desc - Enter detail - r rescan - b reset - B clear - d items".into(),
-    ];
+    let mut lines = vec!["CHANGES - growth desc".into()];
     match snapshot.disk {
         DiskScanStatus::InProgress | DiskScanStatus::NotStarted => {
             lines.push("Waiting for scan completion".into());
@@ -556,7 +554,16 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
     if rows.is_empty() {
         empty_storage(snapshot, &mut lines);
     }
-    let start = state.scroll.min(rows.len().saturating_sub(1));
+    let selected = state
+        .selection_key
+        .as_ref()
+        .and_then(|key| rows.iter().position(|row| row.key() == *key));
+    let start = shared::list_start(
+        state.scroll,
+        selected,
+        rows.len(),
+        storage_list_capacity(height),
+    );
     for (index, row) in rows
         .iter()
         .enumerate()
@@ -636,6 +643,9 @@ mod tests {
         }
         for width in [40, 80] {
             let lines = storage_text_lines(&app.snapshot(), width, 24);
+            let hints = crate::ui::footer::key_hints(&app.snapshot(), width);
+            assert!(hints.starts_with("Enter detail") && hints.contains("d items"));
+            assert!(!hints.contains("f filter") && !hints.contains("s sort"));
             let row = lines
                 .iter()
                 .find(|line| line.contains("/a/target"))
@@ -660,5 +670,10 @@ mod tests {
         let results = app.snapshot();
         assert!(results.interaction.detail_key.is_none());
         assert!(results.changes().is_empty());
+        let message = storage_text_lines(&results, 80, 24).join("\n");
+        assert!(message.contains("0 of 1") && message.contains("Shift+R"));
+        app.handle_input(AppInput::ResetFilters, 0, 24, 40);
+        assert_eq!(app.snapshot().changes().len(), 1);
+        assert!(!crate::ui::footer::key_hints(&results, 80).contains("Enter detail"));
     }
 }
