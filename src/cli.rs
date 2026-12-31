@@ -17,6 +17,11 @@ pub struct Cli {
 pub enum Command {
     /// Scan development artifacts and listeners.
     Scan(ScanCommand),
+    /// Show your TCP listeners on one port (1-65535).
+    Port {
+        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -56,7 +61,7 @@ impl Cli {
     pub fn scan_request(&self) -> ScanRequest {
         let paths = match &self.command {
             Some(Command::Scan(command)) => command.paths.clone(),
-            None => Vec::new(),
+            Some(Command::Port { .. }) | None => Vec::new(),
         };
         let origin = if paths.is_empty() {
             ScanOrigin::DefaultHome
@@ -127,6 +132,26 @@ mod tests {
                 PathBuf::from("-leading-hyphen")
             ]
         );
+    }
+
+    #[test]
+    fn port_accepts_only_tcp_port_numbers() {
+        for args in [
+            vec!["ghost", "port"],
+            vec!["ghost", "port", "0"],
+            vec!["ghost", "port", "65536"],
+            vec!["ghost", "port", "abc"],
+        ] {
+            assert!(try_parse(&args).is_err());
+        }
+        for port in [1, 3000, 65535] {
+            assert_eq!(
+                try_parse(&["ghost", "port", &port.to_string()])
+                    .unwrap()
+                    .command,
+                Some(Command::Port { port })
+            );
+        }
     }
 
     #[test]
