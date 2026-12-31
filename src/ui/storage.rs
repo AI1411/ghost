@@ -16,6 +16,12 @@ pub(crate) fn storage_list_layout(
     width: usize,
     height: usize,
 ) -> (Vec<String>, usize) {
+    if snapshot.interaction.storage_view == crate::app::StorageView::Projects {
+        return (
+            project_lines(snapshot, width, height),
+            storage_list_capacity(height),
+        );
+    }
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
     } else {
@@ -43,18 +49,15 @@ pub(crate) fn storage_list_layout(
             .collect::<Vec<_>>()
             .join("+")
     };
-    let filter = format!("{kind_filter}/{state_filter}");
-    let filtered = snapshot
-        .artifacts
-        .iter()
-        .filter(|item| {
-            artifact_passes_filters(
-                item,
-                &snapshot.interaction.storage_kind_filters,
-                &snapshot.interaction.storage_state_filters,
-            ) && artifact_matches_search(item, snapshot.interaction.active_search())
-        })
-        .collect::<Vec<_>>();
+    let filter = if matches!(
+        snapshot.interaction.storage_view,
+        crate::app::StorageView::Project { .. }
+    ) {
+        format!("project (Esc back) {kind_filter}/{state_filter}")
+    } else {
+        format!("{kind_filter}/{state_filter}")
+    };
+    let filtered = snapshot.visible_artifacts();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
     let (selected_key, selection_missing) =
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
@@ -89,7 +92,7 @@ pub(crate) fn storage_list_layout(
             lines.push(format!("... {remaining} more (PageDown)"));
         }
         lines.push(format!(
-            "sort: {} - f filter - s sort - Space select - c review",
+            "sort: {} - f filter - s sort - Space select - c review - g projects",
             match snapshot.interaction.storage_sort {
                 crate::app::StorageSort::SizeDescending => "size desc",
                 crate::app::StorageSort::Oldest => "oldest",
@@ -343,4 +346,90 @@ fn artifact_age(item: &ArtifactPresentation) -> String {
         return "future".to_string();
     };
     format_elapsed(duration.as_secs())
+}
+
+fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    let rows = snapshot.project_rows();
+    let state = &snapshot.interaction;
+    let selected = state
+        .selection_key
+        .clone()
+        .or_else(|| rows.first().map(|row| row.key()));
+    let mut lines = vec![
+        truncate_cells(
+            "PROJECTS - Enter items - g all items - / search path",
+            width,
+        ),
+        if width < 64 {
+            "  TOTAL       PROJECT"
+        } else {
+            "    TOTAL     CANDIDATES  TCP PORTS        PROJECT"
+        }
+        .to_string(),
+    ];
+    if height < 13 {
+        lines.clear();
+    }
+    let mut summary = None;
+    if rows.is_empty() {
+        lines.push("No matching projects".into());
+    }
+    let complete = matches!(&snapshot.ports, Observation::Success {value, ..} if value.iter().all(|listener| listener.project_boundary.is_some()));
+    let index = selected
+        .as_ref()
+        .and_then(|key| rows.iter().position(|row| row.key() == *key));
+    let capacity = storage_list_capacity(height);
+    let start = shared::list_start(state.scroll, index, rows.len(), capacity);
+    for row in rows.iter().skip(start).take(capacity) {
+        let marker = if Some(row.key()) == selected {
+            ">"
+        } else {
+            " "
+        };
+        let ports = if row.ports.is_empty() {
+            if complete { "none" } else { "unknown" }.to_owned()
+        } else {
+            let mut ports = row
+                .ports
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if !complete {
+                ports.push('?');
+            }
+            ports
+        };
+        if Some(row.key()) == selected && (width < 64 || ports.len() > 16) {
+            summary = Some(format!(
+                "Candidates {} · TCP {ports}",
+                format_byte_count(row.candidates)
+            ));
+        }
+        if width < 64 {
+            let prefix = if width < 26 {
+                format!("{marker} ")
+            } else {
+                format!("{marker} {:>10} ", format_byte_count(row.total))
+            };
+            let path = truncate_cells_middle(
+                &sanitize_path_bytes(row.path),
+                width.saturating_sub(prefix.len()),
+            );
+            lines.push(format!("{prefix}{path}"));
+            continue;
+        }
+        let path = truncate_cells_middle(&sanitize_path_bytes(row.path), width.saturating_sub(44));
+        lines.push(format!(
+            "{marker} {:>10} {:>11}  {:<16} {path}",
+            format_byte_count(row.total),
+            format_byte_count(row.candidates),
+            truncate_cells(&ports, 16)
+        ));
+    }
+    lines.extend(summary);
+    if !matches!(snapshot.disk, DiskScanStatus::Success { .. }) {
+        lines.push("Incomplete scan · totals may change".into());
+    }
+    lines
 }
