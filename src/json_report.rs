@@ -28,7 +28,7 @@ pub fn write(request: ScanRequest, mut output: impl Write) -> io::Result<i32> {
     let worker = spawn_disk_worker(1, plan, 64);
     let mut artifacts = Vec::new();
     let mut volume = Value::Null;
-    let mut total = ByteCount::ZERO;
+    let mut sizes = Vec::new();
     let mut issues = Vec::new();
     let completion = loop {
         match worker
@@ -42,7 +42,7 @@ pub fn write(request: ScanRequest, mut output: impl Write) -> io::Result<i32> {
                 volume = json!({"total":bytes(usage.total),"used":bytes(usage.used),"available":bytes(usage.available)});
             }
             DiskWorkerEvent::Artifact { artifact: a, .. } => {
-                total = total + a.size;
+                sizes.push(a.size);
                 artifacts.push(json!({
                     "path":a.path.to_string_lossy(), "kind":format!("{:?}",a.kind),
                     "size":bytes(a.size), "shared_files":a.shared_files,
@@ -83,6 +83,7 @@ pub fn write(request: ScanRequest, mut output: impl Write) -> io::Result<i32> {
     let listeners:Vec<_>=listeners.iter().map(|l| json!({
         "address":l.key.address.to_string(),"scope_id":l.key.scope_id,"port":l.key.port,"pid":l.key.pid
     })).collect();
+    let total = ByteCount::total(sizes);
     let report = json!({
         "version":1,"disk_status":disk,"ports_status":ports,
         "volume":volume,"total":bytes(if disk=="success"{total}else if artifacts.is_empty(){ByteCount::Unknown}else{total+ByteCount::Unknown}),
