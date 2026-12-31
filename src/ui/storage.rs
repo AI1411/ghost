@@ -51,8 +51,19 @@ pub(super) fn storage_text_lines(
     if snapshot.interaction.detail_key.is_some() {
         return storage_detail_view_lines(snapshot, width, height);
     }
+    storage_list_layout(snapshot, width, height).0
+}
+
+pub(crate) fn storage_list_layout(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> (Vec<String>, usize) {
     if snapshot.interaction.storage_view == crate::app::StorageView::Projects {
-        return project_lines(snapshot, width, height);
+        return (
+            project_lines(snapshot, width, height),
+            storage_list_capacity(height),
+        );
     }
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
@@ -196,10 +207,10 @@ pub(super) fn storage_text_lines(
             })
             .sum::<usize>();
         if rows <= available_rows {
-            return lines;
+            return (lines, capacity);
         }
     }
-    build_lines(1)
+    (build_lines(1), 1)
 }
 
 fn storage_detail_view_lines(
@@ -417,11 +428,12 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         lines.push("No matching projects".into());
     }
     let complete = matches!(&snapshot.ports, Observation::Success {value, ..} if value.iter().all(|listener| listener.project_boundary.is_some()));
-    for row in rows
-        .iter()
-        .skip(state.scroll.min(rows.len().saturating_sub(1)))
-        .take(storage_list_capacity(height))
-    {
+    let index = selected
+        .as_ref()
+        .and_then(|key| rows.iter().position(|row| row.key() == *key));
+    let capacity = storage_list_capacity(height);
+    let start = shared::list_start(state.scroll, index, rows.len(), capacity);
+    for row in rows.iter().skip(start).take(capacity) {
         let marker = if Some(row.key()) == selected {
             ">"
         } else {

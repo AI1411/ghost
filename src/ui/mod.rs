@@ -21,6 +21,7 @@ use ports::listener_row;
 use ports::ports_text_lines;
 pub use process_stop_review::process_stop_review_text_lines;
 use shared::{absolute_time, format_elapsed};
+pub(crate) use storage::storage_list_layout;
 use storage::storage_text_lines;
 #[cfg(test)]
 use storage::{

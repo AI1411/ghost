@@ -486,7 +486,7 @@ impl AppController {
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
         let page = if self.interaction.tab == AppTab::Storage {
-            storage_list_capacity(viewport_height)
+            crate::ui::storage_list_layout(&self.snapshot(), viewport_width, viewport_height).1
         } else {
             ports_list_capacity(viewport_height)
         };
@@ -511,15 +511,10 @@ impl AppController {
                 current.saturating_sub(page)
             };
             self.interaction.selection_key = Some(keys[next].clone());
-            let visible_rows = if self.interaction.tab == AppTab::Storage {
-                storage_list_capacity(viewport_height)
-            } else {
-                ports_list_capacity(viewport_height)
-            };
             if self.interaction.tab == AppTab::Ports || next < self.interaction.scroll {
                 self.interaction.scroll = next;
-            } else if next >= self.interaction.scroll + visible_rows {
-                self.interaction.scroll = next + 1 - visible_rows;
+            } else if next >= self.interaction.scroll + page {
+                self.interaction.scroll = next + 1 - page;
             }
         } else {
             let max_scroll = self.current_list_len().saturating_sub(1);
