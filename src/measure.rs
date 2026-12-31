@@ -486,6 +486,10 @@ mod tests {
             + allocated(&open.join("file"))
             + allocated(&closed);
         assert_eq!(report.size, ByteCount::AtLeast(minimum));
+        assert_eq!(report.directories[0].total, report.size);
+        assert!(report.directories.iter().any(
+            |dir| dir.name == Path::new("closed") && matches!(dir.total, ByteCount::AtLeast(_))
+        ));
         assert_eq!(report.latest_modified.completeness, Completeness::Partial);
         assert!(report
             .issues
