@@ -107,16 +107,8 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
         .filter(|row| matches!(row, OverviewSearchRow::Artifact(_)))
         .count();
     let port_count = rows.len() - storage_count;
-    let editing = if snapshot.interaction.search_editing {
-        " (editing)"
-    } else {
-        ""
-    };
     let mut lines = vec![
-        format!(
-            "SEARCH  /{}{editing}",
-            sanitize_text(snapshot.interaction.active_search())
-        ),
+        "SEARCH".to_string(),
         format!("STORAGE {storage_count}   PORTS {port_count}"),
     ];
     if rows.is_empty() {
