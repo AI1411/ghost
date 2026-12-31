@@ -264,7 +264,36 @@ fn run_disk_worker(
     let mut measured_bytes = ByteCount::ZERO;
 
     let cache_paths = crate::cache::standard_cache_paths(&plan.home, plan.cache_platform);
-    for root in &plan.roots {
+    let mut roots = plan.roots.clone();
+    if plan.cache_platform == CachePlatform::MacOs {
+        for root in &mut roots {
+            for (_, cache) in &cache_paths {
+                let depth = root
+                    .path
+                    .components()
+                    .count()
+                    .min(cache.components().count());
+                let prefix: PathBuf = root.path.components().take(depth).collect();
+                let standard: PathBuf = cache.components().take(depth).collect();
+                if prefix != standard
+                    && prefix
+                        .as_os_str()
+                        .eq_ignore_ascii_case(standard.as_os_str())
+                    && matches!(
+                        crate::platform::inspect_link_free(&standard),
+                        crate::platform::LinkInspection::Clear
+                    )
+                    && prefix
+                        .canonicalize()
+                        .is_ok_and(|p| standard.canonicalize().is_ok_and(|s| s == p))
+                {
+                    root.path = standard.join(root.path.strip_prefix(prefix).unwrap());
+                    break;
+                }
+            }
+        }
+    }
+    for root in &roots {
         if root
             .path
             .ancestors()
@@ -333,7 +362,7 @@ fn run_disk_worker(
     for probe in probe_standard_caches(
         &plan.home,
         plan.cache_platform,
-        &plan.roots,
+        &roots,
         plan.mount_table.as_ref(),
     ) {
         match probe.status {
@@ -551,6 +580,23 @@ mod tests {
         }];
         let worker = spawn_disk_worker(1, plan, 16);
         assert_eq!(pop_artifact_count(&worker.queue), 0);
+        worker.join();
+    }
+
+    #[test]
+    fn alternate_case_cache_root_on_case_insensitive_volumes() {
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        plan.cache_platform = CachePlatform::MacOs;
+        std::fs::create_dir_all(plan.home.join("Library/pnpm/store")).unwrap();
+        let path = plan.home.join("library/pnpm/store");
+        let expected = usize::from(path.exists());
+        plan.roots = vec![ScanRoot {
+            path,
+            explicit: true,
+        }];
+        let worker = spawn_disk_worker(1, plan, 16);
+        assert_eq!(pop_artifact_count(&worker.queue), expected);
         worker.join();
     }
 
