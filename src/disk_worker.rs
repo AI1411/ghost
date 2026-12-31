@@ -265,6 +265,17 @@ fn run_disk_worker(
 
     let cache_paths = crate::cache::standard_cache_paths(&plan.home, plan.cache_platform);
     for root in &plan.roots {
+        if root
+            .path
+            .ancestors()
+            .any(|p| p.file_name().is_some_and(|n| n == ".git"))
+            || plan
+                .trash_paths
+                .iter()
+                .any(|trash| root.path.starts_with(trash))
+        {
+            continue;
+        }
         if cache_paths.iter().any(|(_, cache)| root.path == *cache) {
             continue;
         }
@@ -526,6 +537,21 @@ mod tests {
             }
         }
         artifacts
+    }
+
+    #[test]
+    fn explicit_git_metadata_inside_cache_is_not_a_candidate() {
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        let path = plan.home.join(".gradle/caches/pkg/.git");
+        std::fs::create_dir_all(&path).unwrap();
+        plan.roots = vec![ScanRoot {
+            path,
+            explicit: true,
+        }];
+        let worker = spawn_disk_worker(1, plan, 16);
+        assert_eq!(pop_artifact_count(&worker.queue), 0);
+        worker.join();
     }
 
     #[test]
