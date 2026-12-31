@@ -102,6 +102,9 @@ impl AppController {
             }
             AppInput::ToggleFilterMode => self.handle_toggle_filter_mode(),
 
+            AppInput::SetBaseline | AppInput::ClearBaseline | AppInput::ToggleChanges => {
+                self.handle_comparison(input)
+            }
             AppInput::ToggleProjects => self.toggle_projects(),
             AppInput::CycleSort => self.handle_cycle_sort(),
 

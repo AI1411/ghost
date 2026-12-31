@@ -11,6 +11,9 @@ pub(super) fn storage_text_lines(
     if snapshot.interaction.storage_view == crate::app::StorageView::Projects {
         return project_lines(snapshot, width, height);
     }
+    if snapshot.interaction.storage_view == crate::app::StorageView::Changes {
+        return comparison_lines(snapshot, width, height);
+    }
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
     } else {
@@ -370,6 +373,69 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
     }
     if !matches!(snapshot.disk, DiskScanStatus::Success { .. }) {
         lines.push("Incomplete scan · totals may change".into());
+    }
+    lines
+}
+
+fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    use crate::app::comparison::Sample;
+    fn sample_text(sample: Sample, absent: &str) -> String {
+        match sample {
+            Sample::Measured(bytes) => format_byte_count(bytes),
+            Sample::Absent => absent.into(),
+            Sample::Unknown => "?".into(),
+        }
+    }
+    let mut lines =
+        vec!["CHANGES - growth desc - r rescan - b reset baseline - B clear - d items".into()];
+    match snapshot.disk {
+        DiskScanStatus::InProgress | DiskScanStatus::NotStarted => {
+            lines.push("Waiting for scan completion".into());
+            return lines;
+        }
+        DiskScanStatus::Failure { .. } => {
+            lines.push("Scan failed · baseline retained".into());
+            return lines;
+        }
+        _ => {}
+    }
+    let rows = snapshot.changes();
+    let state = &snapshot.interaction;
+    lines.push("        BEFORE        NOW       CHANGE  PATH".into());
+    if rows.is_empty() {
+        lines.push("No matching artifacts".into());
+    }
+    let start = state.scroll.min(rows.len().saturating_sub(1));
+    for (index, row) in rows
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(storage_list_capacity(height))
+    {
+        let selected = state.selection_key.as_ref().map_or(index == 0, |key| {
+            key == &format!("change:{}", artifact_key(row.path))
+        });
+        let marker = if selected { ">" } else { " " };
+        let delta = row.delta().map_or_else(
+            || "?".into(),
+            |value| {
+                let sign = if value < 0 { "-" } else { "+" };
+                format!(
+                    "{sign}{}",
+                    crate::summary::format_binary_bytes(value.unsigned_abs() as u64)
+                )
+            },
+        );
+        let prefix = format!(
+            "{marker} {:>11} {:>11} {delta:>12}  ",
+            sample_text(row.before, "NEW"),
+            sample_text(row.after, "GONE")
+        );
+        let path = truncate_cells_middle(
+            &sanitize_path_bytes(row.path),
+            width.saturating_sub(prefix.len()),
+        );
+        lines.push(format!("{prefix}{path}"));
     }
     lines
 }

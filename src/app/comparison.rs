@@ -91,6 +91,49 @@ impl Baseline {
     }
 }
 
+impl super::RenderSnapshot {
+    pub(crate) fn changes(&self) -> Vec<Change<'_>> {
+        self.interaction
+            .baseline
+            .as_ref()
+            .map(|baseline| baseline.compare(&self.disk, self.interaction.active_search()))
+            .unwrap_or_default()
+    }
+}
+
+impl super::AppController {
+    pub(super) fn handle_comparison(&mut self, input: super::AppInput) -> Vec<super::AppAction> {
+        use super::{AppAction, AppInput, AppTab, StorageView};
+        if self.interaction.tab != AppTab::Storage || self.interaction.detail_key.is_some() {
+            return Vec::new();
+        }
+        let comparing = self.interaction.storage_view == StorageView::Changes;
+        match input {
+            AppInput::SetBaseline => {
+                let Some(baseline) = Baseline::capture(&self.runtime.disk.status) else {
+                    return Vec::new();
+                };
+                self.interaction.baseline = Some(std::sync::Arc::new(baseline));
+                self.change_storage_view(StorageView::Changes);
+            }
+            AppInput::ClearBaseline => {
+                self.interaction.baseline = None;
+                if comparing {
+                    self.change_storage_view(StorageView::Artifacts);
+                }
+            }
+            AppInput::ToggleChanges if comparing => {
+                self.change_storage_view(StorageView::Artifacts)
+            }
+            AppInput::ToggleChanges if self.interaction.baseline.is_some() => {
+                self.change_storage_view(StorageView::Changes)
+            }
+            _ => return Vec::new(),
+        }
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
