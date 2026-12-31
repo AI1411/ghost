@@ -40,7 +40,7 @@ pub(super) fn storage_text_lines(
     };
     let filter = if matches!(
         snapshot.interaction.storage_view,
-        crate::app::StorageView::Project(_)
+        crate::app::StorageView::Project { .. }
     ) {
         format!("project (Esc back) {kind_filter}/{state_filter}")
     } else {

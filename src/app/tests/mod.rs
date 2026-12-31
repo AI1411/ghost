@@ -62,6 +62,7 @@ fn project_summary_scopes_cleanup_and_restores_selected_project() {
     );
     app.switch_tab(AppTab::Storage);
     app.toggle_projects();
+    app.interaction.search = "/".into();
     let snapshot = app.snapshot();
     let rows = snapshot.project_rows();
     assert_eq!(rows.len(), 2);
@@ -81,6 +82,8 @@ fn project_summary_scopes_cleanup_and_restores_selected_project() {
     );
     app.handle_escape();
     assert_eq!(app.interaction.selection_key, Some(rows[1].key()));
+    assert_eq!(app.interaction.search, "/");
+    assert_eq!(app.interaction.scroll, 0);
 }
 
 #[test]

@@ -11,7 +11,11 @@ pub enum StorageView {
     #[default]
     Artifacts,
     Projects,
-    Project(PathBuf),
+    Project {
+        path: PathBuf,
+        query: String,
+        scroll: usize,
+    },
 }
 
 pub(crate) struct ProjectRow<'a> {
@@ -79,7 +83,7 @@ impl RenderSnapshot {
                 let in_scope = match &state.storage_view {
                     StorageView::Artifacts => true,
                     StorageView::Projects => false,
-                    StorageView::Project(path) => boundary(item) == Some(path.as_path()),
+                    StorageView::Project { path, .. } => boundary(item) == Some(path.as_path()),
                 };
                 in_scope
                     && artifact_passes_filters(
@@ -118,7 +122,11 @@ impl AppController {
     pub(super) fn open_project(&mut self, key: &str) {
         let snapshot = self.snapshot();
         if let Some(row) = snapshot.project_rows().iter().find(|row| row.key() == key) {
-            self.change_storage_view(StorageView::Project(row.path.to_owned()));
+            self.change_storage_view(StorageView::Project {
+                path: row.path.to_owned(),
+                query: self.interaction.search.clone(),
+                scroll: self.interaction.scroll,
+            });
         }
     }
 }
