@@ -43,7 +43,7 @@ pub(super) fn storage_text_lines(
     };
     let filter = if matches!(
         snapshot.interaction.storage_view,
-        crate::app::StorageView::Project(_)
+        crate::app::StorageView::Project { .. }
     ) {
         format!("project (Esc back) {kind_filter}/{state_filter}")
     } else {
@@ -333,7 +333,12 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         .or_else(|| rows.first().map(|row| row.key()));
     let mut lines = vec![
         "PROJECTS - Enter items - g all items - / search path".to_string(),
-        "    TOTAL     CANDIDATES  TCP PORTS        PROJECT".to_string(),
+        if width < 64 {
+            "  TOTAL       PROJECT"
+        } else {
+            "    TOTAL     CANDIDATES  TCP PORTS        PROJECT"
+        }
+        .to_string(),
     ];
     if rows.is_empty() {
         lines.push("No matching projects".into());
@@ -349,6 +354,19 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         } else {
             " "
         };
+        if width < 64 {
+            let prefix = if width < 26 {
+                format!("{marker} ")
+            } else {
+                format!("{marker} {:>10} ", format_byte_count(row.total))
+            };
+            let path = truncate_cells_middle(
+                &sanitize_path_bytes(row.path),
+                width.saturating_sub(prefix.len()),
+            );
+            lines.push(format!("{prefix}{path}"));
+            continue;
+        }
         let ports = if row.ports.is_empty() {
             if complete { "none" } else { "unknown" }.to_owned()
         } else {

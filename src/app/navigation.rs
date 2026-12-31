@@ -613,11 +613,20 @@ impl AppController {
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
         if self.interaction.tab == AppTab::Storage {
-            if let StorageView::Project(path) = &self.interaction.storage_view {
-                let key = format!("project:{}", artifact_key(path));
+            if let StorageView::Project {
+                path,
+                query,
+                scroll,
+            } = self.interaction.storage_view.clone()
+            {
+                let key = format!("project:{}", artifact_key(&path));
                 self.change_storage_view(StorageView::Projects);
-                self.interaction.selection_key = Some(key);
-                self.align_selection_scroll();
+                self.interaction.search = query;
+                let keys = self.current_storage_keys();
+                if let Some(index) = keys.iter().position(|visible| visible == &key) {
+                    self.interaction.selection_key = Some(key);
+                    self.interaction.scroll = scroll.min(index);
+                }
                 return vec![AppAction::Render(Box::new(self.snapshot()))];
             }
         }
@@ -631,6 +640,9 @@ impl AppController {
         if should_restore {
             if let Some(return_state) = self.interaction.ports_return.pop() {
                 self.interaction.tab = return_state.tab;
+                if return_state.tab == AppTab::Overview {
+                    self.interaction.storage_view = StorageView::Artifacts;
+                }
                 self.interaction.search = return_state.search;
                 self.interaction.selected_category = return_state.selected_category;
                 self.interaction.storage_kind_filters = return_state.storage_kind_filters;
