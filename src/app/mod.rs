@@ -51,6 +51,7 @@ pub enum AppInput {
     NextTab,
     JumpToPorts,
     StartSearch,
+    ResetFilters,
     ToggleFilterMode,
     CycleSort,
     ToggleCleanupSelection,

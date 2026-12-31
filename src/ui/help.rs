@@ -11,6 +11,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  r rescan storage and listeners".to_string(),
         "  / search; typing q or digits while editing enters text".to_string(),
         "  f edit Storage kind/state filters".to_string(),
+        "  Shift+R reset search and filters in Storage or Ports".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
         "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
         "  c review selected cleanup targets; Cancel is selected first".to_string(),
