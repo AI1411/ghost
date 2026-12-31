@@ -80,6 +80,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().canonicalize().expect("canonical tempdir");
         let plan = DiskWorkerPlan {
+            excludes: Default::default(),
             roots: vec![crate::scope::ScanRoot {
                 path: root.clone(),
                 explicit: true,

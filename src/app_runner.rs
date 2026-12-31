@@ -37,6 +37,7 @@ pub fn run_with_port(request: ScanRequest, port: Option<u16>) -> io::Result<()> 
     let mount_table = system_mount_table().ok().map(|report| report.table);
     let initial_issues = scope.rejected.iter().map(scope_issue).collect();
     let plan = DiskWorkerPlan {
+        excludes: crate::scope::PathSet::new(&request.excludes, &cwd),
         roots: scope.roots,
         home,
         trash_paths: default_trash_paths(),

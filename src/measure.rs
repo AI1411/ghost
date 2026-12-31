@@ -16,6 +16,7 @@ use crate::{
 
 #[derive(Debug, Clone, Default)]
 pub struct MeasureConfig {
+    pub excludes: crate::scope::PathSet,
     pub mount_table: Option<MountTable>,
 }
 
@@ -76,6 +77,13 @@ pub fn measure_tree_with_registry_and_control(
     let mut pending = VecDeque::from([(root.to_path_buf(), true)]);
 
     while let Some((path, is_root)) = pending.pop_front() {
+        if config.excludes.contains(&path) {
+            excluded.push(ExcludedPath {
+                path,
+                reason: ExclusionReason::User,
+            });
+            continue;
+        }
         if !should_continue(&path) {
             break;
         }
@@ -308,6 +316,7 @@ mod tests {
         std::fs::create_dir_all(git.join("objects")).expect("git data");
         std::fs::create_dir_all(&mount).expect("mount");
         let config = MeasureConfig {
+            excludes: Default::default(),
             mount_table: Some(MountTable::new(vec![crate::platform::MountEntry {
                 device: None,
                 root: PathBuf::from("/"),

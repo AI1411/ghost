@@ -8,6 +8,42 @@ use crate::{
     platform::LinkInspection,
 };
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathSet(Vec<PathBuf>);
+
+impl PathSet {
+    pub fn new(paths: &[PathBuf], cwd: &Path) -> Self {
+        Self(paths.iter().map(|p| absolute_lexical(p, cwd)).collect())
+    }
+    pub fn contains(&self, path: &Path) -> bool {
+        self.0.iter().any(|root| within(path, root))
+    }
+    pub fn overlaps(&self, path: &Path) -> bool {
+        self.contains(path) || self.0.iter().any(|root| within(root, path))
+    }
+}
+
+fn within(path: &Path, root: &Path) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let prefix: PathBuf = path.components().take(root.components().count()).collect();
+    if !prefix.as_os_str().eq_ignore_ascii_case(root.as_os_str()) {
+        return false;
+    }
+    if !matches!(
+        crate::platform::inspect_link_free(root),
+        LinkInspection::Clear
+    ) {
+        return false;
+    }
+    matches!((prefix.symlink_metadata(),root.symlink_metadata()),(Ok(a),Ok(b)) if (a.dev(),a.ino())==(b.dev(),b.ino()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRoot {
     pub path: PathBuf,
@@ -206,11 +242,13 @@ mod tests {
     fn request(paths: &[&str]) -> ScanRequest {
         if paths.is_empty() {
             ScanRequest {
+                excludes: vec![],
                 origin: ScanOrigin::DefaultHome,
                 paths: Vec::new(),
             }
         } else {
             ScanRequest {
+                excludes: vec![],
                 origin: ScanOrigin::ExplicitPaths,
                 paths: paths.iter().map(PathBuf::from).collect(),
             }

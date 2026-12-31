@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    cache::{probe_standard_caches, CachePlatform, CacheRejection, CacheStatus},
+    cache::{probe_in_scope, CachePlatform, CacheRejection, CacheStatus},
     candidates::{merge_candidates, CandidateInput, CandidateSource},
     detect::{detect_artifact, ArtifactCategory, ArtifactDetection, DetectionRule},
     domain::{
@@ -192,6 +192,7 @@ fn event_generation(event: &DiskWorkerEvent) -> u64 {
 
 #[derive(Debug, Clone)]
 pub struct DiskWorkerPlan {
+    pub excludes: crate::scope::PathSet,
     pub roots: Vec<ScanRoot>,
     pub home: PathBuf,
     pub trash_paths: Vec<PathBuf>,
@@ -263,6 +264,7 @@ fn run_disk_worker(
     cancel: Arc<AtomicBool>,
 ) {
     let walk_config = WalkConfig {
+        excludes: plan.excludes.clone(),
         home: Some(plan.home.clone()),
         trash_paths: plan.trash_paths.clone(),
         mount_table: plan.mount_table.clone(),
@@ -273,6 +275,7 @@ fn run_disk_worker(
 
     let cache_paths = crate::cache::standard_cache_paths(&plan.home, plan.cache_platform);
     let mut roots = plan.roots.clone();
+    roots.retain(|root| !plan.excludes.contains(&root.path));
     if plan.cache_platform == CachePlatform::MacOs {
         for root in &mut roots {
             for (_, cache) in &cache_paths {
@@ -368,11 +371,12 @@ fn run_disk_worker(
         }
     }
 
-    for probe in probe_standard_caches(
+    for probe in probe_in_scope(
         &plan.home,
         plan.cache_platform,
         &roots,
         plan.mount_table.as_ref(),
+        &plan.excludes,
     ) {
         match probe.status {
             CacheStatus::Present => inputs.push(CandidateInput {
@@ -408,6 +412,7 @@ fn run_disk_worker(
         let measured = measure_tree_with_registry_and_control(
             &candidate.path,
             &MeasureConfig {
+                excludes: plan.excludes.clone(),
                 mount_table: plan.mount_table.clone(),
             },
             &mut hardlinks,
@@ -550,6 +555,7 @@ mod tests {
 
         fn plan(&self) -> DiskWorkerPlan {
             DiskWorkerPlan {
+                excludes: Default::default(),
                 roots: vec![ScanRoot {
                     path: self.home.clone(),
                     explicit: false,

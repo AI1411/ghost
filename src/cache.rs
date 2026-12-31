@@ -96,8 +96,19 @@ pub fn probe_standard_caches(
     roots: &[ScanRoot],
     mount_table: Option<&MountTable>,
 ) -> Vec<CacheProbe> {
+    probe_in_scope(home, platform, roots, mount_table, &Default::default())
+}
+
+pub(crate) fn probe_in_scope(
+    home: &Path,
+    platform: CachePlatform,
+    roots: &[ScanRoot],
+    mount_table: Option<&MountTable>,
+    excludes: &crate::scope::PathSet,
+) -> Vec<CacheProbe> {
     standard_cache_paths(home, platform)
         .into_iter()
+        .filter(|(_, p)| !excludes.contains(p))
         .filter(|(_, path)| {
             roots
                 .iter()

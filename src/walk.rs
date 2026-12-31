@@ -18,6 +18,7 @@ pub struct ExcludedPath {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExclusionReason {
+    User,
     ManagedData,
     Trash,
     Library,
@@ -54,6 +55,7 @@ impl<T> WalkReport<T> {
 
 #[derive(Debug, Clone, Default)]
 pub struct WalkConfig {
+    pub excludes: crate::scope::PathSet,
     pub home: Option<PathBuf>,
     pub trash_paths: Vec<PathBuf>,
     pub mount_table: Option<MountTable>,
@@ -89,6 +91,13 @@ pub fn walk_root_with_control<T>(
     let mut pending = VecDeque::from([(root.path.clone(), true)]);
 
     while let Some((path, is_root)) = pending.pop_front() {
+        if config.excludes.contains(&path) {
+            report.excluded.push(ExcludedPath {
+                path,
+                reason: ExclusionReason::User,
+            });
+            continue;
+        }
         if !should_continue(&path) {
             break;
         }
@@ -264,6 +273,7 @@ mod tests {
             std::fs::create_dir_all(path).expect("fixture directory");
         }
         let config = WalkConfig {
+            excludes: Default::default(),
             home: Some(root.clone()),
             trash_paths: vec![root.join(".Trash")],
             mount_table: None,
