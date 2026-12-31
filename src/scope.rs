@@ -48,7 +48,16 @@ fn within(path: &Path, root: &Path) -> bool {
     ) {
         return false;
     }
-    matches!((prefix.symlink_metadata(),root.symlink_metadata()),(Ok(a),Ok(b)) if (a.dev(),a.ino())==(b.dev(),b.ino()))
+    let (Ok(a), Ok(b)) = (prefix.symlink_metadata(), root.symlink_metadata()) else {
+        return false;
+    };
+    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+        return false;
+    }
+    // Different hard-link names share an inode, not an exclusion.
+    a.is_dir()
+        || a.nlink() == 1
+        || matches!((prefix.canonicalize(), root.canonicalize()), (Ok(left), Ok(right)) if left == right)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,6 +291,17 @@ mod tests {
         let set = PathSet::new(&[alias.join("target/tmp")], &root);
         assert_eq!(set.contains(&folder.join("target/tmp")), alias.exists());
         assert_eq!(set.overlaps(&folder.join("target")), alias.exists());
+    }
+
+    #[test]
+    fn excluding_one_hardlink_keeps_the_other_name() {
+        let (_temp, root) = canonical_tempdir();
+        let excluded = root.join("除外");
+        let kept = root.join("残す");
+        std::fs::write(&excluded, b"data").unwrap();
+        std::fs::hard_link(&excluded, &kept).unwrap();
+        let set = PathSet::new(&[excluded], &root);
+        assert!(!set.contains(&kept));
     }
 
     #[test]
