@@ -771,6 +771,10 @@ fn reverse_lookup_restores_exact_listener_and_nested_project() {
     assert_eq!(app.interaction.tab, AppTab::Storage);
     assert_eq!(app.current_storage_keys().len(), 1);
     assert_eq!(app.interaction.exact_port, None);
+    app.interaction.search = "3000".into();
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert_eq!(app.interaction.tab, AppTab::Storage);
+    assert!(app.interaction.search.is_empty());
     app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
     assert_eq!(app.interaction.tab, AppTab::Ports);
     app.handle_input(AppInput::Escape, 0, 24, 80);

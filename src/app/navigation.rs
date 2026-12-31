@@ -687,7 +687,9 @@ impl AppController {
             .ports_return
             .last()
             .is_some_and(|return_state| {
-                self.interaction.search.is_empty() || self.interaction.search == return_state.search
+                self.interaction.search.is_empty()
+                    || (return_state.tab != AppTab::Ports
+                        && self.interaction.search == return_state.search)
             });
         if should_restore {
             if let Some(return_state) = self.interaction.ports_return.pop() {
