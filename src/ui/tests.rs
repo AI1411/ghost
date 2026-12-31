@@ -1,3 +1,29 @@
+#[test]
+fn bind_scope_in_list_and_detail() {
+    let mut listener = crate::test_support::listener(3000, 105, "start", None);
+    for (ip, label) in [
+        ("127.0.0.2", "LOCAL"),
+        ("::1", "LOCAL"),
+        ("::ffff:127.0.0.1", "LOCAL"),
+        ("0.0.0.0", "ALL"),
+        ("::", "ALL"),
+        ("192.0.2.1", "IP"),
+        ("2001:db8::1", "IP"),
+    ] {
+        listener.key.address = ip.parse().unwrap();
+        for width in [40, 80, 104] {
+            let row = listener_row(&listener, true, false, width);
+            assert!(
+                row.starts_with(&format!("›{label} ")) && row.contains(":3000"),
+                "{row}"
+            );
+            assert!(
+                port_detail_lines(&listener, &[], width).contains(&format!("Bind scope: {label}"))
+            );
+        }
+    }
+}
+
 use super::*;
 
 #[test]
