@@ -65,6 +65,7 @@ pub(crate) fn map_input(
         KeyCode::Char('f') => AppInput::ToggleFilterMode,
         KeyCode::Char('s') => AppInput::CycleSort,
         KeyCode::Char(' ') => AppInput::ToggleCleanupSelection,
+        KeyCode::Char('v') => AppInput::ShowSelected,
         KeyCode::Char('i') => AppInput::ShowDiagnostics,
         KeyCode::Char('?') => AppInput::ShowHelp,
         KeyCode::Char('1') => AppInput::OpenTab(AppTab::Overview),

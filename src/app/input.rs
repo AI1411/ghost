@@ -23,6 +23,14 @@ impl AppController {
                 viewport_width,
             );
         }
+        if let Some(cursor) = self.interaction.selected_cursor {
+            if !matches!(
+                input,
+                AppInput::Quit | AppInput::OpenTab(_) | AppInput::NextTab
+            ) {
+                return self.handle_selected_input(input, cursor, viewport_height);
+            }
+        }
         if (self.interaction.diagnostics_open || self.interaction.help_open)
             && input == AppInput::Enter
         {
@@ -82,6 +90,19 @@ impl AppController {
             AppInput::JumpToPorts => self.handle_jump_to_ports(),
 
             AppInput::ToggleCleanupSelection => self.handle_toggle_cleanup_selection(),
+            AppInput::ShowSelected => {
+                if self.interaction.tab != AppTab::Storage
+                    || self.interaction.detail_key.is_some()
+                    || self.interaction.search_editing
+                    || self.interaction.filter_modal
+                    || self.is_overlay_open()
+                    || self.interaction.cleanup_selections.is_empty()
+                {
+                    return Vec::new();
+                }
+                self.interaction.selected_cursor = Some(0);
+                vec![AppAction::Render(Box::new(self.snapshot()))]
+            }
 
             AppInput::OpenCleanupReview => self.open_cleanup_review(),
 
