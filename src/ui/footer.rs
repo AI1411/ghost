@@ -54,6 +54,18 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
     if state.filter_modal {
         return vec!["1-7 toggle", "Enter close", "Esc close"];
     }
+    if let Some(goal) = &state.goal {
+        return if goal.editing {
+            vec!["Esc back", "Enter suggest", "Backspace delete"]
+        } else {
+            vec![
+                "Esc back",
+                "Enter edit",
+                "Up/Down scroll",
+                "Home/End top/bottom",
+            ]
+        };
+    }
     if state.selected_cursor.is_some() {
         return if state.cleanup_selections.is_empty() {
             vec!["Esc back"]
@@ -167,7 +179,7 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
                     "g projects"
                 },
             );
-            keys.extend(["f filter", "s sort"]);
+            keys.extend(["t target", "f filter", "s sort"]);
         }
         AppTab::Ports => {
             let present = snapshot.ports.value().is_some_and(|listeners| {

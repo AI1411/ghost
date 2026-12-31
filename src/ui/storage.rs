@@ -64,11 +64,64 @@ fn selected_lines(
     lines
 }
 
+fn goal_lines(
+    snapshot: &RenderSnapshot,
+    goal: &crate::app::goal::Goal,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    let mut lines = vec![];
+    if goal.editing {
+        lines.push(format!("Target: {}▏", sanitize_text(&goal.text)));
+        lines.push("Enter a positive size, e.g. 10GiB".into());
+        if !goal.text.is_empty() && goal.bytes().is_none() {
+            lines.push("Invalid size · B KiB MiB GiB TiB".into());
+        }
+    } else if let Some(target) = goal.bytes() {
+        let size = |n| format_byte_count(ByteCount::Exact(n));
+        lines.push(format!("SUGGESTIONS  Target: {}", size(target)));
+        if let Some(result) = snapshot.suggestions(target) {
+            lines.push(format!(
+                "Total: {}  Shortfall: {}",
+                size(result.total),
+                size(target.saturating_sub(result.total))
+            ));
+            lines.push(format!(
+                "{} candidates · OLD first, then size",
+                result.items.len()
+            ));
+            lines.push("Estimate only, not guaranteed free space".into());
+            let page = crate::app::goal::Goal::capacity(height);
+            let start = goal.scroll.min(result.items.len().saturating_sub(page));
+            for (i, item) in result.items.iter().enumerate().skip(start).take(page) {
+                let path = truncate_cells_middle(
+                    &sanitize_path_bytes(&item.path),
+                    width.saturating_sub(20),
+                );
+                lines.push(format!(
+                    "{:3} {:>13} {path}",
+                    i + 1,
+                    format_byte_count(item.size)
+                ));
+            }
+        } else {
+            lines.push("Waiting for reliable disk and port data".into());
+        }
+    }
+    lines
+        .iter()
+        .map(|line| truncate_cells(line, width))
+        .collect()
+}
+
 pub(super) fn storage_text_lines(
     snapshot: &RenderSnapshot,
     width: usize,
     height: usize,
 ) -> Vec<String> {
+    if let Some(goal) = &snapshot.interaction.goal {
+        return goal_lines(snapshot, goal, width, height);
+    }
     if let Some(cursor) = snapshot.interaction.selected_cursor {
         return selected_lines(snapshot, cursor, width, height);
     }

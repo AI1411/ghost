@@ -20,6 +20,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  / search; typing q or digits while editing enters text".to_string(),
         "  b set/update Storage baseline after scan, B clear, d toggle changes".into(),
         "  g toggle projects in Storage; Enter items, Esc return".to_string(),
+        "  t enter a Storage target (10GiB); suggest only, never select".into(),
         "  f edit Storage kind/state filters".to_string(),
         "  / Storage artifacts: combine text with size:>1GiB age:>90d".into(),
         "  Shift+R reset search and filters in Storage or Ports".to_string(),

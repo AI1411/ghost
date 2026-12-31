@@ -2,6 +2,7 @@ mod cleanup_flow;
 pub(crate) mod comparison;
 mod conditions;
 mod events;
+pub(crate) mod goal;
 mod input;
 mod navigation;
 mod process_stop_flow;
@@ -59,6 +60,7 @@ pub enum AppInput {
     ToggleFilterMode,
     CycleSort,
     ToggleProjects,
+    ShowGoal,
     SetBaseline,
     ClearBaseline,
     ToggleChanges,
@@ -178,6 +180,7 @@ pub struct InteractionState {
     pub baseline: Option<std::sync::Arc<comparison::Baseline>>,
     pub storage_view: StorageView,
     pub storage_sort: StorageSort,
+    pub goal: Option<goal::Goal>,
     pub port_sort: PortSort,
     pub filter_modal: bool,
     pub diagnostics_open: bool,
@@ -298,6 +301,11 @@ impl AppController {
 
     pub fn is_search_editing(&self) -> bool {
         self.interaction.search_editing
+            || self
+                .interaction
+                .goal
+                .as_ref()
+                .is_some_and(|goal| goal.editing)
     }
 
     pub fn is_filter_modal(&self) -> bool {

@@ -488,6 +488,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             cleanup_selections: Vec::new(),
             cleanup_review: None,
             selected_cursor: None,
+            goal: None,
             process_stop_review: None,
         },
         disk: DiskScanStatus::NotStarted,

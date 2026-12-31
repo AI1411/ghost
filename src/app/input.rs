@@ -23,6 +23,9 @@ impl AppController {
                 viewport_width,
             );
         }
+        if self.interaction.goal.is_some() && input != AppInput::Quit {
+            return self.handle_goal(input, viewport_height);
+        }
         if let Some(cursor) = self.interaction.selected_cursor {
             if !matches!(
                 input,
@@ -128,6 +131,7 @@ impl AppController {
                 self.handle_comparison(input)
             }
             AppInput::ToggleProjects => self.toggle_projects(),
+            AppInput::ShowGoal => self.open_goal(),
             AppInput::CycleSort => self.handle_cycle_sort(),
 
             AppInput::SearchChar(character) => self.handle_search_char(character),
