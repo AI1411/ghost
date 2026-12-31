@@ -401,6 +401,23 @@ fn missing_requested_selection_is_not_replaced_by_first_row() {
 }
 
 #[test]
+fn short_overview_keeps_last_category_visible() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut snapshot = japanese_artifact_app().snapshot();
+    snapshot.overview.selected_category = snapshot.overview.categories.last().unwrap().kind;
+    let mut terminal = Terminal::new(TestBackend::new(40, 14)).unwrap();
+    terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(
+        screen.contains(&format!(
+            "> {}",
+            category_name(snapshot.overview.selected_category)
+        )),
+        "{screen}"
+    );
+}
+
+#[test]
 fn narrow_filter_keeps_all_shortcuts_and_close_hint() {
     use ratatui::{backend::TestBackend, Terminal};
     let mut snapshot = japanese_artifact_app().snapshot();

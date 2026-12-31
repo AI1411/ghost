@@ -41,8 +41,18 @@ pub(super) fn overview_text_lines(
         format!("TCP listeners {listeners}{stale}{detached}"),
         String::new(),
         "STORAGE".to_string(),
-        "CATEGORY       SHARE OF DEV FILES      SIZE        PATHS  OLD".to_string(),
+        if width < 80 {
+            "CATEGORY              SIZE PATHS"
+        } else if width < 104 {
+            "CATEGORY              SIZE PATHS  OLD"
+        } else {
+            "CATEGORY       SHARE OF DEV FILES      SIZE        PATHS  OLD"
+        }
+        .to_string(),
     ];
+    if height < 16 {
+        lines.remove(4);
+    }
     lines.extend(overview.categories.iter().map(|category| {
         let marker = if category.kind == overview.selected_category {
             ">"
