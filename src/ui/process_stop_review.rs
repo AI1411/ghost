@@ -5,13 +5,13 @@ pub fn process_stop_review_text_lines(snapshot: &RenderSnapshot, width: usize) -
         return Vec::new();
     };
     let mut lines = Vec::new();
+    let mut buttons = None;
     match &review.phase {
         ProcessStopReviewPhase::Unavailable(reason) => {
             lines.push("SERVER STOP / Unavailable".to_string());
             lines.push(format!("Stop unavailable: {}", sanitize_text(reason)));
             lines.push(String::new());
             lines.push("No process was signaled.".to_string());
-            lines.push("Enter or Esc closes this dialog.".to_string());
         }
         ProcessStopReviewPhase::Confirmation => {
             let Some(target) = review.target.as_ref() else {
@@ -57,10 +57,9 @@ pub fn process_stop_review_text_lines(snapshot: &RenderSnapshot, width: usize) -
             } else {
                 " "
             };
-            lines.push(format!(
+            buttons = Some(format!(
                 "{cancel_marker} Cancel    {confirm_marker} Stop this server"
             ));
-            lines.push("Left/Right choose - Enter confirm choice - Esc back".to_string());
         }
         ProcessStopReviewPhase::Result(report) => {
             lines.push("SERVER STOP / Result".to_string());
@@ -99,13 +98,13 @@ pub fn process_stop_review_text_lines(snapshot: &RenderSnapshot, width: usize) -
                 }
             }
             lines.push("No additional stop was attempted.".to_string());
-            lines.push("Enter or Esc closes this dialog.".to_string());
         }
     }
 
     lines
         .into_iter()
         .flat_map(|line| wrap_cells(&line, width))
+        .chain(buttons)
         .collect()
 }
 

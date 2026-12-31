@@ -32,13 +32,13 @@ fn selected_lines(
 ) -> Vec<String> {
     let selections = &snapshot.interaction.cleanup_selections;
     if selections.is_empty() {
-        return vec!["No selections · Esc back".into()];
+        return vec!["No selections".into()];
     }
     let cursor = cursor.min(selections.len() - 1);
     let capacity = storage_list_capacity(height);
     let start = (cursor + 1).saturating_sub(capacity);
     let mut lines = vec![format!(
-        "SELECTED ONLY  {}/{} · Space unselect · c review · Esc back",
+        "SELECTED ONLY  {}/{}",
         cursor + 1,
         selections.len()
     )];
@@ -141,7 +141,7 @@ pub(crate) fn storage_list_layout(
             .iter()
             .filter(|item| !paths.contains(&item.path))
             .count();
-        format!("{} selected · {hidden} hidden · v view", selections.len())
+        format!("{} selected · {hidden} hidden", selections.len())
     };
     let (selected_key, selection_missing) =
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
@@ -178,7 +178,7 @@ pub(crate) fn storage_list_layout(
             lines.push(format!("... {remaining} more (PageDown)"));
         }
         lines.push(format!(
-            "sort: {} - f filter - s sort - Space select - c review - g projects",
+            "sort: {}",
             match snapshot.interaction.storage_sort {
                 crate::app::StorageSort::SizeDescending => "size desc",
                 crate::app::StorageSort::Oldest => "oldest",
@@ -201,7 +201,7 @@ pub(crate) fn storage_list_layout(
                 }
             };
             lines.push(format!(
-                "FILTER 1{} dep 2{} build 3{} cache | 4{} live 5{} old 6{} large 7{} partial | Enter close",
+                "FILTER 1{} dep 2{} build 3{} cache | 4{} live 5{} old 6{} large 7{} partial",
                 mark_kind(crate::domain::ArtifactKind::Dependencies),
                 mark_kind(crate::domain::ArtifactKind::BuildOutput),
                 mark_kind(crate::domain::ArtifactKind::ToolCache),
@@ -280,9 +280,7 @@ fn storage_detail_view_lines(
         .collect::<Vec<_>>();
     let remaining = detail.len().saturating_sub(scroll + capacity);
     if remaining > 0 {
-        lines.push(format!("... {remaining} more lines (Down) - Esc back"));
-    } else {
-        lines.push("Esc back".to_string());
+        lines.push(format!("... {remaining} more lines"));
     }
     lines
 }
@@ -445,10 +443,7 @@ fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<
         .clone()
         .or_else(|| rows.first().map(|row| row.key()));
     let mut lines = vec![
-        truncate_cells(
-            "PROJECTS - Enter items - g all items - / search path",
-            width,
-        ),
+        "PROJECTS".into(),
         if width < 64 {
             "  TOTAL       PROJECT"
         } else {
@@ -533,9 +528,7 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
             Sample::Unknown => "?".into(),
         }
     }
-    let mut lines = vec![
-        "CHANGES - growth desc - Enter detail - r rescan - b reset - B clear - d items".into(),
-    ];
+    let mut lines = vec!["CHANGES - growth desc".into()];
     match snapshot.disk {
         DiskScanStatus::InProgress | DiskScanStatus::NotStarted => {
             lines.push("Waiting for scan completion".into());
@@ -559,9 +552,18 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
         .into(),
     );
     if rows.is_empty() {
-        lines.push("No matching artifacts".into());
+        empty_storage(snapshot, &mut lines);
     }
-    let start = state.scroll.min(rows.len().saturating_sub(1));
+    let selected = state
+        .selection_key
+        .as_ref()
+        .and_then(|key| rows.iter().position(|row| row.key() == *key));
+    let start = shared::list_start(
+        state.scroll,
+        selected,
+        rows.len(),
+        storage_list_capacity(height),
+    );
     for (index, row) in rows
         .iter()
         .enumerate()
@@ -641,6 +643,9 @@ mod tests {
         }
         for width in [40, 80] {
             let lines = storage_text_lines(&app.snapshot(), width, 24);
+            let hints = crate::ui::footer::key_hints(&app.snapshot(), width);
+            assert!(hints.starts_with("Enter detail") && hints.contains("d items"));
+            assert!(!hints.contains("f filter") && !hints.contains("s sort"));
             let row = lines
                 .iter()
                 .find(|line| line.contains("/a/target"))
@@ -665,5 +670,10 @@ mod tests {
         let results = app.snapshot();
         assert!(results.interaction.detail_key.is_none());
         assert!(results.changes().is_empty());
+        let message = storage_text_lines(&results, 80, 24).join("\n");
+        assert!(message.contains("0 of 1") && message.contains("Shift+R"));
+        app.handle_input(AppInput::ResetFilters, 0, 24, 40);
+        assert_eq!(app.snapshot().changes().len(), 1);
+        assert!(!crate::ui::footer::key_hints(&results, 80).contains("Enter detail"));
     }
 }

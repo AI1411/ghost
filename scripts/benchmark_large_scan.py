@@ -118,8 +118,8 @@ def run_trial(scan_root: Path, trial: int) -> dict:
     for _ in range(5):
         movement.extend(
             [
-                (b"\x1b[B", "move down", lambda s: s.selection_row() == 13),
-                (b"\x1b[A", "move up", lambda s: s.selection_row() == 12),
+                (b"\x1b[B", "move down", lambda s: contains(s, "> Build outputs")),
+                (b"\x1b[A", "move up", lambda s: contains(s, "> Dependencies")),
             ]
         )
     keys = movement + [

@@ -78,14 +78,12 @@ pub fn cleanup_review_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec
             }
         )
     };
-    lines.push(format!(
-        "{cancel_marker} Cancel    {confirm_marker} {confirm_label}"
-    ));
-    lines.push("Left/Right choose - Enter confirm choice - Esc back - c verify again".to_string());
-
     lines
         .into_iter()
         .flat_map(|line| wrap_cells(&line, width))
+        .chain([format!(
+            "{cancel_marker} Cancel    {confirm_marker} {confirm_label}"
+        )])
         .collect()
 }
 
@@ -172,7 +170,6 @@ fn cleanup_execution_text_lines(
         "Held, failed, and unknown items remain selected only for a fresh confirmation."
             .to_string(),
     );
-    lines.push("Enter or Esc closes this result.".to_string());
     lines
         .into_iter()
         .flat_map(|line| wrap_cells(&line, width))

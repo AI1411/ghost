@@ -42,6 +42,7 @@ fn boundary(item: &ArtifactPresentation) -> Option<&Path> {
 impl RenderSnapshot {
     pub(crate) fn storage_scope_count(&self) -> usize {
         match &self.interaction.storage_view {
+            StorageView::Changes => self.changes_for_query("").len(),
             StorageView::Project { path, .. } => self
                 .artifacts
                 .iter()

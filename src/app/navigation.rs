@@ -38,19 +38,8 @@ impl AppController {
         viewport_height: usize,
         viewport_width: usize,
     ) -> usize {
-        let snapshot = self.snapshot();
-        let line_count = if self.interaction.process_stop_review.is_some() {
-            crate::ui::process_stop_review_text_lines(&snapshot, viewport_width).len()
-        } else if self.interaction.cleanup_review.is_some() {
-            crate::ui::cleanup_review_text_lines(&snapshot, viewport_width).len()
-        } else if self.interaction.diagnostics_open {
-            crate::ui::diagnostic_text_lines(&snapshot, viewport_width).len()
-        } else if self.interaction.help_open {
-            crate::ui::wrapped_help(viewport_width).len()
-        } else {
-            0
-        };
-        line_count.saturating_sub(detail_capacity(viewport_height))
+        crate::ui::overlay_layout(&self.snapshot(), viewport_width, viewport_height)
+            .map_or(0, |layout| layout.max_scroll)
     }
 
     pub(super) fn detail_max_scroll(&self, viewport_height: usize, viewport_width: usize) -> usize {

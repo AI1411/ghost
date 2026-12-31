@@ -1,5 +1,6 @@
 mod cleanup_review;
 mod diagnostics;
+mod footer;
 mod help;
 mod overview;
 mod ports;
@@ -76,15 +77,12 @@ fn search_header(state: &crate::app::InteractionState, width: usize) -> String {
         return truncate_cells(&header, width);
     }
     let full = format!("ghost - {:?} - editing /", state.tab);
-    let hint = "  Enter apply · Esc cancel";
-    let (prefix, suffix) = if width >= cell_width(&full) + cell_width(hint) + 10 {
-        (full.as_str(), hint)
-    } else if width >= 36 {
-        ("/", hint)
+    let prefix = if width >= cell_width(&full) + 10 {
+        full.as_str()
     } else {
-        ("/", "")
+        "/"
     };
-    let budget = width.saturating_sub(cell_width(prefix) + cell_width(suffix) + 1);
+    let budget = width.saturating_sub(cell_width(prefix) + 1);
     let mut remaining = budget;
     let mut start = query.len();
     for (index, cluster) in query.grapheme_indices(true).rev() {
@@ -94,7 +92,7 @@ fn search_header(state: &crate::app::InteractionState, width: usize) -> String {
         remaining = rest;
         start = index;
     }
-    truncate_cells(&format!("{prefix}{}▏{suffix}", &query[start..]), width)
+    truncate_cells(&format!("{prefix}{}▏", &query[start..]), width)
 }
 
 pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
@@ -130,53 +128,99 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         Observation::Failure { .. } => "ports: unavailable".to_string(),
         Observation::Stale { value, .. } => format!("ports: {} listeners (stale)", value.len()),
     };
-    let mut lines = vec![
-        search_header(&snapshot.interaction, width),
-        disk,
-        ports,
-        String::new(),
-    ];
-    match snapshot.interaction.tab {
-        AppTab::Overview => lines.extend(overview_text_lines(snapshot, width, height)),
-        AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
-        AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
-    }
-    if snapshot.interaction.process_stop_review.is_some() {
-        lines = process_stop_review_text_lines(snapshot, width);
-    } else if snapshot.interaction.cleanup_review.is_some() {
-        lines = cleanup_review_text_lines(snapshot, width);
-    } else if snapshot.interaction.diagnostics_open {
-        lines = diagnostic_text_lines(snapshot, width);
-    } else if snapshot.interaction.help_open {
-        lines = wrapped_help(width);
-    }
-    if snapshot.interaction.process_stop_review.is_some()
-        || snapshot.interaction.cleanup_review.is_some()
-        || snapshot.interaction.diagnostics_open
-        || snapshot.interaction.help_open
+    let (mut lines, mut bottom) = if let Some(mut overlay) = overlay_layout(snapshot, width, height)
     {
-        let visible = detail_capacity(height);
-        let max_scroll = lines.len().saturating_sub(visible);
-        lines = lines
-            .into_iter()
-            .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
-            .collect();
-    } else if snapshot.interaction.detail_key.is_none() {
+        let scroll = snapshot.interaction.overlay_scroll.min(overlay.max_scroll);
+        overlay.lines.drain(..scroll);
+        (overlay.lines, overlay.choices)
+    } else {
+        let mut lines = vec![search_header(&snapshot.interaction, width), disk, ports];
+        match snapshot.interaction.tab {
+            AppTab::Overview => lines.extend(overview_text_lines(snapshot, width, height)),
+            AppTab::Storage => lines.extend(storage_text_lines(snapshot, width, height)),
+            AppTab::Ports => lines.extend(ports_text_lines(snapshot, width, height)),
+        }
+        (lines, Vec::new())
+    };
+    bottom.push(footer::key_hints(snapshot, width));
+    let body_height = height.saturating_sub(bottom.len());
+    if snapshot.interaction.process_stop_review.is_none()
+        && snapshot.interaction.cleanup_review.is_none()
+        && !snapshot.interaction.diagnostics_open
+        && !snapshot.interaction.help_open
+        && snapshot.interaction.detail_key.is_none()
+    {
         let header_rows = match snapshot.interaction.tab {
             AppTab::Storage => 1,
             AppTab::Ports => 4,
             AppTab::Overview if !snapshot.interaction.active_search().is_empty() => 2,
             AppTab::Overview => 0,
         };
-        for line in lines.iter_mut().take(4 + header_rows) {
+        for line in lines.iter_mut().take(3 + header_rows) {
             if crate::display::cell_width(line) > width {
                 *line = truncate_cells(line, width);
             }
         }
     }
+    let mut body = frame.area();
+    body.height = body_height as u16;
+    let mut footer = frame.area();
+    footer.y += body.height;
+    footer.height -= body.height;
     frame.render_widget(
         Paragraph::new(lines.into_iter().map(Line::from).collect::<Vec<_>>())
             .wrap(Wrap { trim: false }),
-        frame.area(),
+        body,
     );
+    frame.render_widget(
+        Paragraph::new(bottom.into_iter().map(Line::from).collect::<Vec<_>>()),
+        footer,
+    );
+}
+
+pub(crate) struct OverlayLayout {
+    lines: Vec<String>,
+    choices: Vec<String>,
+    pub(crate) max_scroll: usize,
+}
+
+pub(crate) fn overlay_layout(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> Option<OverlayLayout> {
+    let state = &snapshot.interaction;
+    let (mut lines, has_choices) = if let Some(review) = &state.process_stop_review {
+        (
+            process_stop_review_text_lines(snapshot, width),
+            matches!(review.phase, ProcessStopReviewPhase::Confirmation),
+        )
+    } else if let Some(review) = &state.cleanup_review {
+        (
+            cleanup_review_text_lines(snapshot, width),
+            review.execution.is_none(),
+        )
+    } else if state.diagnostics_open {
+        (diagnostic_text_lines(snapshot, width), false)
+    } else if state.help_open {
+        (wrapped_help(width), false)
+    } else {
+        return None;
+    };
+    let mut choices = Vec::new();
+    if has_choices {
+        if let Some(buttons) = lines.pop() {
+            choices = wrap_cells(&buttons, width);
+            if choices.len() >= height.saturating_sub(1) {
+                lines.append(&mut choices);
+            }
+        }
+    }
+    let visible = detail_capacity(height).min(height.saturating_sub(1 + choices.len()));
+    let max_scroll = lines.len().saturating_sub(visible);
+    Some(OverlayLayout {
+        lines,
+        choices,
+        max_scroll,
+    })
 }

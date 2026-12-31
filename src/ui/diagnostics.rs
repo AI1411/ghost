@@ -226,7 +226,6 @@ pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<Str
         lines.push("  no active search".to_string());
     }
     lines.push(String::new());
-    lines.push("Esc close - Up/Down scroll".to_string());
     lines
         .into_iter()
         .flat_map(|line| wrap_cells(&line, width))

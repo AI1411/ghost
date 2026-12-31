@@ -158,10 +158,14 @@ impl super::RenderSnapshot {
     }
 
     pub(crate) fn changes(&self) -> Vec<Change<'_>> {
+        self.changes_for_query(self.interaction.active_search())
+    }
+
+    pub(super) fn changes_for_query(&self, query: &str) -> Vec<Change<'_>> {
         self.interaction
             .baseline
             .as_ref()
-            .map(|baseline| baseline.compare(&self.disk, self.interaction.active_search()))
+            .map(|baseline| baseline.compare(&self.disk, query))
             .unwrap_or_default()
     }
 }

@@ -18,7 +18,7 @@ fn editing_header_tracks_each_tab_without_wrapping() {
             input(AppInput::SearchChar(c));
         }
         let line = input(AppInput::SearchBackspace);
-        assert!(line.ends_with("日本▏  Enter apply · Esc cancel"));
+        assert!(line.ends_with("日本▏"));
         assert!(crate::display::cell_width(&line) <= 80);
         assert!(input(AppInput::Escape).ends_with("search: 3"));
         assert_eq!(search_header(&app.snapshot().interaction, 20), "/3");
@@ -227,6 +227,70 @@ fn japanese_artifact_app() -> crate::app::AppController {
 }
 
 #[test]
+fn empty_exact_port_lookup_does_not_offer_to_stop_an_unrelated_listener() {
+    let mut snapshot = japanese_artifact_app().snapshot();
+    snapshot.interaction.tab = AppTab::Ports;
+    snapshot.interaction.exact_port = Some(3000);
+    snapshot.ports = Observation::Success {
+        value: vec![crate::test_support::listener(13000, 1, "start", None)],
+        observed_at: std::time::UNIX_EPOCH,
+    };
+    let hints = footer::key_hints(&snapshot, 80);
+    assert!(hints.starts_with("Esc all ports") && !hints.contains("stop"));
+    snapshot.interaction.search = "missing".into();
+    assert!(footer::key_hints(&snapshot, 80).starts_with("Esc clear search"));
+}
+
+#[test]
+fn footer_tracks_modes_and_keeps_long_review_choices_visible() {
+    use crate::app::AppInput;
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut app = japanese_artifact_app();
+    let draw = |snapshot: &RenderSnapshot, width| {
+        let mut term = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        term.draw(|frame| render_app(frame, snapshot)).unwrap();
+        let buf = term.backend().buffer();
+        let row = |y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        (row(22), row(23))
+    };
+    assert!(draw(&app.snapshot(), 80).1.starts_with("Enter breakdown"));
+    app.handle_input(AppInput::OpenTab(AppTab::Storage), 0, 24, 80);
+    let mut live = app.snapshot();
+    live.artifacts = vec![presentation(true, 3000)];
+    assert!(draw(&live, 20).1.trim() == "p related ports");
+    live.interaction.storage_view = crate::app::StorageView::Projects;
+    let (_, hints) = draw(&live, 80);
+    assert!(hints.starts_with("Enter items") && hints.contains("g all items"));
+    assert!(!hints.contains("Space") && !hints.contains("f filter"));
+    assert!(!draw(&app.snapshot(), 80).1.contains("p related"));
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    assert!(draw(&app.snapshot(), 40).1.starts_with("Esc back"));
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    assert!(draw(&app.snapshot(), 80).1.contains("Space select"));
+    app.handle_input(AppInput::StartSearch, 0, 24, 80);
+    let (_, hints) = draw(&app.snapshot(), 80);
+    assert!(hints.contains("Esc cancel") && !hints.contains("Space"));
+    app.handle_input(AppInput::Escape, 0, 24, 80);
+    app.handle_input(AppInput::ToggleCleanupSelection, 0, 24, 80);
+    app.handle_input(AppInput::OpenCleanupReview, 0, 24, 80);
+    let mut snapshot = app.snapshot();
+    let review = snapshot.interaction.cleanup_review.as_mut().unwrap();
+    let first = review.report.items[0].clone();
+    review.report.items.resize(30, first);
+    let (buttons, hints) = draw(&snapshot, 80);
+    assert!(buttons.contains("› Cancel") && buttons.contains("Move unavailable"));
+    assert!(hints.contains("c verify again") && !hints.contains("confirm"));
+    for _ in 0..50 {
+        app.handle_input(AppInput::PageDown, 0, 4, 13);
+    }
+    let mut tiny = Terminal::new(TestBackend::new(13, 4)).unwrap();
+    tiny.draw(|frame| render_app(frame, &app.snapshot()))
+        .unwrap();
+    let last = tiny.backend().to_string();
+    assert!(last.contains("hold"), "{last}");
+}
+
+#[test]
 fn test_backend_renders_japanese_paths_at_reference_and_small_sizes() {
     use ratatui::{backend::TestBackend, Terminal};
 
@@ -302,7 +366,7 @@ fn storage_marks_cleanup_selection_and_ineligible_caches() {
     snapshot.interaction.selected_cursor = Some(0);
     snapshot.artifacts.clear();
     let text = storage_text_lines(&snapshot, 80, 24).join("\n");
-    assert!(text.contains("last known size") && text.contains("Space unselect"));
+    assert!(text.contains("last known size"));
 
     snapshot.interaction.cleanup_selections.clear();
     let mut cache = item.clone();
@@ -596,6 +660,24 @@ fn ports_summary_counts_endpoints_and_processes_separately() {
     assert!(rows.iter().any(|row| row.contains("127.0.0.1:3000")));
     assert!(rows.iter().any(|row| row.contains("[::1]:3000")));
     assert!(rows.iter().any(|row| row.contains("DETACHED")));
+}
+
+#[test]
+fn long_process_paths_keep_the_selected_pid_and_status_visible() {
+    let mut listener = crate::test_support::listener(54321, 98765, "start", None);
+    listener.process_name = Some(format!("/opt/{}/python", "開発環境".repeat(20)));
+    listener.key.address = "2001:db8:1234:1234:1234:1234:1234:4321".parse().unwrap();
+    listener.key.address_family = crate::domain::AddressFamily::Ipv6;
+    for width in [80, 104] {
+        let row = listener_row(&listener, true, true, width);
+        assert!(row.contains("python"), "{row}");
+        assert!(
+            row.starts_with('›') && row.contains(":54321") && row.contains("98765"),
+            "{row}"
+        );
+        assert!(row.ends_with("No longer listening"), "{row}");
+        assert!(crate::display::cell_width(&row) <= width);
+    }
 }
 
 #[test]

@@ -184,7 +184,6 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
             lines.push(truncate_cells(&format!("{marker}{text}"), width));
         }
     }
-    lines.push("Enter open detail - Esc clear search".to_string());
     lines
 }
 
