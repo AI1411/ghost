@@ -283,7 +283,9 @@ impl AppController {
             let Some(path) = listener.project_boundary.clone() else {
                 return Vec::new();
             };
-            self.interaction.selection_key = Some(listener_key(listener));
+            if self.interaction.detail_key.is_none() {
+                self.interaction.selection_key = Some(listener_key(listener));
+            }
             self.save_origin(Some(listener.clone()));
             self.interaction.tab = AppTab::Storage;
             self.interaction.exact_port = None;

@@ -49,7 +49,7 @@ impl RenderSnapshot {
             .ports
             .value()?
             .iter()
-            .filter(|row| state.matches_listener(row))
+            .filter(|row| state.detail_key.is_some() || state.matches_listener(row))
             .cloned()
             .collect();
         sort_listeners(&mut rows, state.port_sort);

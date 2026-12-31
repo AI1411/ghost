@@ -744,6 +744,18 @@ fn reverse_lookup_then_open_from_list_returns_to_list_first() {
 }
 
 #[test]
+fn reverse_lookup_follows_detail_even_if_search_hides_row() {
+    let mut app = app_with_related_artifact(vec![listener(3000, Some("/repo/app"))]);
+    app.switch_tab(AppTab::Ports);
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    app.interaction.search = "not-matching".into();
+    assert!(app.current_port_keys().is_empty());
+    assert!(app.snapshot().related_project().is_some());
+    app.handle_input(AppInput::JumpToPorts, 0, 24, 80);
+    assert_eq!(app.interaction.tab, AppTab::Storage);
+}
+
+#[test]
 fn reverse_lookup_restores_exact_listener_and_nested_project() {
     let target = listener(3000, Some("/repo/app"));
     let mut app = app_with_related_artifact(vec![target.clone(), listener(3001, Some("/other"))]);
