@@ -426,6 +426,11 @@ fn long_selected_path_leaves_room_for_related_listeners() {
     assert!(lines
         .iter()
         .any(|line| line.starts_with("related listeners:")));
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut terminal = Terminal::new(TestBackend::new(40, 24)).unwrap();
+    terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("related listeners: :3000"), "{screen}");
 }
 
 #[test]
@@ -444,6 +449,23 @@ fn missing_requested_selection_is_not_replaced_by_first_row() {
         Some(artifact_key(std::path::Path::new("/repo/app/node_modules")))
     );
     assert!(!missing);
+}
+
+#[test]
+fn short_overview_keeps_last_category_visible() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut snapshot = japanese_artifact_app().snapshot();
+    snapshot.overview.selected_category = snapshot.overview.categories.last().unwrap().kind;
+    let mut terminal = Terminal::new(TestBackend::new(40, 14)).unwrap();
+    terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(
+        screen.contains(&format!(
+            "> {}",
+            category_name(snapshot.overview.selected_category)
+        )),
+        "{screen}"
+    );
 }
 
 #[test]
