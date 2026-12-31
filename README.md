@@ -46,6 +46,7 @@ cargo build --release --locked
 | `/` | パス・種別・プロセス名・PID・ポートを検索 |
 | `g` | Storage でプロジェクト別の合計容量・整理候補容量・待受ポートを表示。Enter で内訳、Esc で元の行、g で通常一覧へ戻る |
 | `f` | Storage の種類・状態フィルタを編集 |
+| `Shift+R` | Storage / Ports 一覧の検索・絞り込みを解除（並び順と整理対象は維持） |
 | `s` | Storage / Ports の並べ替えを切り替える |
 | `p` | Storage または Overview から関連する待受へ移動 |
 | `Space` | 整理対象の選択を切り替える |

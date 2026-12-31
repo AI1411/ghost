@@ -1,6 +1,32 @@
 use super::*;
 
 impl AppController {
+    pub(super) fn reset_filters(&mut self) -> Vec<AppAction> {
+        if self.is_overlay_open()
+            || self.interaction.search_editing
+            || self.interaction.filter_modal
+            || self.interaction.detail_key.is_some()
+            || self.interaction.tab == AppTab::Overview
+        {
+            return Vec::new();
+        }
+        self.interaction.search.clear();
+        match self.interaction.tab {
+            AppTab::Storage => {
+                self.interaction.storage_kind_filters.clear();
+                self.interaction.storage_state_filters.clear();
+            }
+            AppTab::Ports => {
+                self.interaction.port_key_filter = None;
+                self.interaction.exact_port = None;
+            }
+            AppTab::Overview => unreachable!(),
+        }
+        self.interaction.scroll = 0;
+        self.align_selection_scroll();
+        vec![AppAction::Render(Box::new(self.snapshot()))]
+    }
+
     pub(super) fn handle_start_search(&mut self) -> Vec<AppAction> {
         self.interaction.search_editing = true;
         self.interaction.search_edit = self.interaction.search.clone();

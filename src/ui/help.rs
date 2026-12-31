@@ -20,6 +20,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  / search; typing q or digits while editing enters text".to_string(),
         "  g toggle projects in Storage; Enter items, Esc return".to_string(),
         "  f edit Storage kind/state filters".to_string(),
+        "  Shift+R reset search and filters in Storage or Ports".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
         "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
         "  v view all selected items; Space unselect, Esc return to list".to_string(),
