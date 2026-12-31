@@ -294,14 +294,16 @@ fn run_disk_worker(
         }
     }
     for root in &roots {
-        if root
-            .path
-            .ancestors()
-            .any(|p| p.file_name().is_some_and(|n| n == ".git"))
-            || plan
-                .trash_paths
-                .iter()
-                .any(|trash| root.path.starts_with(trash))
+        if root.path.ancestors().any(|p| {
+            p.file_name().is_some_and(|n| {
+                n == ".git"
+                    || (plan.cache_platform == CachePlatform::MacOs
+                        && n.eq_ignore_ascii_case(".git"))
+            })
+        }) || plan
+            .trash_paths
+            .iter()
+            .any(|trash| root.path.starts_with(trash))
         {
             continue;
         }
@@ -572,7 +574,8 @@ mod tests {
     fn explicit_git_metadata_inside_cache_is_not_a_candidate() {
         let fixture = Fixture::new();
         let mut plan = fixture.plan();
-        let path = plan.home.join(".gradle/caches/pkg/.git");
+        plan.cache_platform = CachePlatform::MacOs;
+        let path = plan.home.join(".gradle/caches/pkg/.GIT");
         std::fs::create_dir_all(&path).unwrap();
         plan.roots = vec![ScanRoot {
             path,
