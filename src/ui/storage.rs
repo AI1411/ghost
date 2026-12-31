@@ -547,5 +547,11 @@ mod tests {
             detail.contains("/a/target") && detail.contains("Now: absent"),
             "{detail}"
         );
+        app.handle_input(AppInput::StartSearch, 0, 24, 40);
+        app.handle_input(AppInput::SearchChar('z'), 0, 24, 40);
+        app.handle_input(AppInput::Enter, 0, 24, 40);
+        let results = app.snapshot();
+        assert!(results.interaction.detail_key.is_none());
+        assert!(results.changes().is_empty());
     }
 }
