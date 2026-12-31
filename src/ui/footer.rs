@@ -45,7 +45,7 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             ]
         };
     }
-    if state.help_open || state.diagnostics_open {
+    if state.help_open || state.diagnostics_open || state.history_open {
         return vec!["Esc close", "Up/Down scroll", "Home/End top/bottom"];
     }
     if state.search_editing {
@@ -188,7 +188,7 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             } else if state.exact_port.is_some() {
                 keys.push("Esc all ports");
             }
-            keys.push("s sort");
+            keys.extend(["h history", "s sort"]);
         }
     }
     keys.extend(["/ search", "? help", "q quit"]);

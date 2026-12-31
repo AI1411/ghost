@@ -148,6 +148,7 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
         && snapshot.interaction.cleanup_review.is_none()
         && !snapshot.interaction.diagnostics_open
         && !snapshot.interaction.help_open
+        && !snapshot.interaction.history_open
         && snapshot.interaction.detail_key.is_none()
     {
         let header_rows = match snapshot.interaction.tab {
@@ -202,6 +203,18 @@ pub(crate) fn overlay_layout(
         )
     } else if state.diagnostics_open {
         (diagnostic_text_lines(snapshot, width), false)
+    } else if state.history_open {
+        let mut lines = wrap_cells("TCP HISTORY · all ports · UTC · newest first", width);
+        if state.port_history.is_empty() {
+            lines.extend(wrap_cells(
+                "No changes observed between complete scans.",
+                width,
+            ));
+        }
+        for event in state.port_history.iter() {
+            lines.extend(wrap_cells(event, width));
+        }
+        (lines, false)
     } else if state.help_open {
         (wrapped_help(width), false)
     } else {

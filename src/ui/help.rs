@@ -23,6 +23,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  f edit Storage kind/state filters".to_string(),
         "  Shift+R reset search and filters in Storage or Ports".to_string(),
         "  s cycle sorting in Storage or Ports".to_string(),
+        "  h show changes across all ports since launch (complete scans only)".into(),
         "  Space select/unselect a dependency or build output for later cleanup review".to_string(),
         "  v view all selected items; Space unselect, Esc return to list".to_string(),
         "  c review selected cleanup targets; Cancel is selected first".to_string(),
