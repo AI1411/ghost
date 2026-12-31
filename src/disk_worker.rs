@@ -263,7 +263,23 @@ fn run_disk_worker(
     let mut inputs = Vec::new();
     let mut measured_bytes = ByteCount::ZERO;
 
+    let cache_paths = crate::cache::standard_cache_paths(&plan.home, plan.cache_platform);
     for root in &plan.roots {
+        if cache_paths.iter().any(|(_, cache)| root.path == *cache) {
+            continue;
+        }
+        if cache_paths
+            .iter()
+            .any(|(_, cache)| root.path.starts_with(cache))
+        {
+            inputs.push(CandidateInput {
+                path: root.path.clone(),
+                kind: ArtifactKind::ToolCache,
+                detection_reason: DetectionReason::KnownToolCache,
+                source: CandidateSource::KnownCache,
+            });
+            continue;
+        }
         let root_detection_issues = RefCell::new(Vec::new());
         let report = walk_root_with_control(
             root,
@@ -510,6 +526,34 @@ mod tests {
             }
         }
         artifacts
+    }
+
+    #[test]
+    fn extra_tool_stores_are_measured_once_and_never_selectable() {
+        for platform in [CachePlatform::MacOs, CachePlatform::Linux] {
+            let fixture = Fixture::new();
+            let mut plan = fixture.plan();
+            plan.cache_platform = platform;
+            for (_, path) in crate::cache::standard_cache_paths(&plan.home, platform)
+                .into_iter()
+                .skip(4)
+            {
+                std::fs::create_dir_all(path.join("node_modules")).unwrap();
+                std::fs::write(path.join("package.json"), "{}").unwrap();
+            }
+            let worker = spawn_disk_worker(1, plan, 16);
+            let mut count = 0;
+            while let Some(event) = worker.queue.pop() {
+                if let DiskWorkerEvent::Artifact { artifact, .. } = event {
+                    if artifact.kind == ArtifactKind::ToolCache {
+                        count += 1;
+                        assert!(!crate::cleanup::cleanup_candidate(&artifact));
+                    }
+                }
+            }
+            worker.join();
+            assert_eq!(count, 4);
+        }
     }
 
     #[test]
