@@ -44,10 +44,11 @@ impl AppController {
     }
 
     pub(super) fn handle_goal(&mut self, input: AppInput, height: usize) -> Vec<AppAction> {
-        let mut goal = self.interaction.goal.take().unwrap();
         if input == AppInput::Escape {
+            self.interaction.goal = None;
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
+        let mut goal = self.interaction.goal.clone().unwrap();
         if goal.editing {
             match input {
                 AppInput::SearchChar(ch) if !ch.is_control() && goal.text.len() < 32 => {
@@ -111,6 +112,7 @@ impl RenderSnapshot {
         }) {
             return None;
         }
+        let mounts = self.goal_mounts.as_ref()?;
         let mut ranked: Vec<_> = self
             .visible_artifacts()
             .into_iter()
@@ -147,6 +149,12 @@ impl RenderSnapshot {
         for (_, Reverse(bytes), _, item) in ranked {
             if result.total >= target {
                 break;
+            }
+            let selection = crate::cleanup::capture_selection(item, self.observed_at);
+            if crate::cleanup::verify_cleanup_decision(&selection, &self.ports, Some(mounts))
+                != crate::cleanup::CleanupDecision::Candidate
+            {
+                continue;
             }
             result.total = result.total.saturating_add(bytes);
             result.items.push(item);

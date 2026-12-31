@@ -39,6 +39,14 @@ fn listener(port: u16, boundary: Option<&str>) -> Listener {
 #[test]
 fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
     let mut app = AppController::new();
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut mounts = test_mount_table().entries().to_vec();
+    let mut unsupported = mounts[0].clone();
+    unsupported.fs_type = "nfs".into();
+    unsupported.mount_point = root.join("unsupported");
+    mounts.push(unsupported);
+    app.set_mount_table(Some(MountTable::new(mounts)));
     app.startup();
     app.switch_tab(AppTab::Storage);
     for (name, size, age) in [
@@ -48,10 +56,15 @@ fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
         ("busy", 100, 240),
         ("shared", 100, 240),
         ("unknown", 100, 240),
+        ("unsupported", 100, 240),
     ] {
+        let project = root.join(name);
+        let path = project.join("node_modules");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(project.join("package.json"), "{}").unwrap();
         let mut item = artifact(
-            &format!("/{name}/node_modules"),
-            Some(&format!("/{name}")),
+            path.to_str().unwrap(),
+            project.to_str(),
             ByteCount::Exact(size),
             age * 86400,
         );
@@ -71,7 +84,7 @@ fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
     app.handle_ports_result(
         1,
         PortsOutcome::Success {
-            listeners: vec![listener(5173, Some("/busy"))],
+            listeners: vec![listener(5173, root.join("busy").to_str())],
         },
         T0,
     );
@@ -86,7 +99,7 @@ fn suggestions_rank_old_items_and_stop_at_target_without_selecting() {
     let result = snapshot.suggestions(10).unwrap();
     assert_eq!(result.total, 10);
     assert_eq!(result.items.len(), 2);
-    assert!(result.items[0].path.starts_with("/large"));
+    assert!(result.items[0].path.starts_with(root.join("large")));
     assert_eq!(snapshot.suggestions(200).unwrap().total, 100);
     snapshot.ports = Observation::InProgress;
     assert!(snapshot.suggestions(10).is_none());

@@ -409,6 +409,12 @@ impl AppController {
             artifacts: entry.artifacts.clone(),
             scan_roots: self.scan_roots.clone(),
             cleanup_review_stale: self.cleanup_review_stale(),
+            goal_mounts: self
+                .interaction
+                .goal
+                .as_ref()
+                .and(self.mount_table.as_ref())
+                .cloned(),
         }
     }
 }

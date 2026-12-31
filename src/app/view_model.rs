@@ -54,6 +54,7 @@ pub struct RenderSnapshot {
     pub artifacts: Vec<ArtifactPresentation>,
     pub scan_roots: Vec<ScanRoot>,
     pub cleanup_review_stale: bool,
+    pub(crate) goal_mounts: Option<crate::platform::MountTable>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

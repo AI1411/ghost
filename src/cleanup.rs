@@ -273,7 +273,7 @@ fn verify_cleanup_selection(
     }
 }
 
-fn verify_cleanup_decision(
+pub(crate) fn verify_cleanup_decision(
     selection: &CleanupSelection,
     ports: &Observation<Vec<Listener>>,
     mount_table: Option<&MountTable>,
