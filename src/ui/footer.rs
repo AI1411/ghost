@@ -90,18 +90,26 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             }
             keys.push("Esc clear search");
         }
+        AppTab::Storage if state.storage_view == crate::app::StorageView::Projects => {
+            if snapshot.project_rows().iter().any(|row| {
+                state
+                    .selection_key
+                    .as_ref()
+                    .is_none_or(|key| row.key() == *key)
+            }) {
+                keys.push("Enter items");
+            }
+            keys.push("g all items");
+            if !state.cleanup_selections.is_empty() {
+                keys.extend(["v selected", "c review"]);
+            }
+        }
         AppTab::Storage => {
-            let selected = snapshot.artifacts.iter().find(|row| {
+            let selected = snapshot.visible_artifacts().into_iter().find(|row| {
                 state
                     .selection_key
                     .as_ref()
                     .is_none_or(|key| artifact_key(&row.artifact.path) == *key)
-                    && artifact_passes_filters(
-                        row,
-                        &state.storage_kind_filters,
-                        &state.storage_state_filters,
-                    )
-                    && artifact_matches_search(row, state.active_search())
             });
             if let Some(item) = selected {
                 if !item.related_listeners.is_empty()
@@ -127,6 +135,13 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             if !state.cleanup_selections.is_empty() {
                 keys.extend(["v selected", "c review"]);
             }
+            keys.push(
+                if matches!(state.storage_view, crate::app::StorageView::Project { .. }) {
+                    "Esc back"
+                } else {
+                    "g projects"
+                },
+            );
             keys.extend(["f filter", "s sort"]);
         }
         AppTab::Ports => {

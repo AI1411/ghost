@@ -42,10 +42,9 @@ use ratatui::{
 use crate::{
     app::{
         view_model::{
-            artifact_key, artifact_matches_search, artifact_passes_filters, detail_capacity,
-            list_capacity, listener_key, listener_matches_search, overview_search_rows,
-            ports_list_capacity, sort_listeners, storage_list_capacity, ArtifactPresentation,
-            OverviewSearchRow, RenderSnapshot,
+            artifact_key, detail_capacity, list_capacity, listener_key, listener_matches_search,
+            overview_search_rows, ports_list_capacity, sort_listeners, storage_list_capacity,
+            ArtifactPresentation, OverviewSearchRow, RenderSnapshot,
         },
         AppTab, CleanupReviewFocus, ProcessStopReviewFocus, ProcessStopReviewPhase,
     },

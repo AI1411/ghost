@@ -166,17 +166,12 @@ pub fn diagnostic_text_lines(snapshot: &RenderSnapshot, width: usize) -> Vec<Str
     if !query.is_empty() {
         let count = match snapshot.interaction.tab {
             AppTab::Overview => overview_search_rows(snapshot).len(),
-            AppTab::Storage => snapshot
-                .artifacts
-                .iter()
-                .filter(|item| {
-                    artifact_passes_filters(
-                        item,
-                        &snapshot.interaction.storage_kind_filters,
-                        &snapshot.interaction.storage_state_filters,
-                    ) && artifact_matches_search(item, query)
-                })
-                .count(),
+            AppTab::Storage
+                if snapshot.interaction.storage_view == crate::app::StorageView::Projects =>
+            {
+                snapshot.project_rows().len()
+            }
+            AppTab::Storage => snapshot.visible_artifacts().len(),
             AppTab::Ports => snapshot
                 .ports
                 .value()
