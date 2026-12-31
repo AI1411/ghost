@@ -5,6 +5,16 @@ use ghost::cli::{Cli, Command, LaunchPlan};
 
 fn main() {
     let cli = Cli::parse();
+    if matches!(&cli.command,Some(Command::Scan(scan)) if scan.json) {
+        match ghost::json_report::write(cli.scan_request(), std::io::stdout().lock()) {
+            Ok(0) => return,
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("ghost failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     match cli.launch_plan(
         std::io::stdin().is_terminal(),

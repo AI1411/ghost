@@ -10,6 +10,7 @@ pub mod disk_supervisor;
 pub mod disk_worker;
 pub mod display;
 pub mod domain;
+pub mod json_report;
 pub mod keymap;
 pub mod linux_ports;
 pub mod listeners;

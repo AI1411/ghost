@@ -37,6 +37,9 @@ pub struct ScanCommand {
     /// Directories to scan instead of the current user's home.
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
+    /// Write one read-only scan to stdout without starting the TUI.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

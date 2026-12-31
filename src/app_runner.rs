@@ -28,7 +28,7 @@ pub fn run_app(request: ScanRequest) -> io::Result<()> {
     run_with_port(request, None)
 }
 
-pub fn run_with_port(request: ScanRequest, port: Option<u16>) -> io::Result<()> {
+pub(crate) fn scan_plan(request: ScanRequest) -> io::Result<DiskWorkerPlan> {
     let cwd = std::env::current_dir()?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -44,7 +44,11 @@ pub fn run_with_port(request: ScanRequest, port: Option<u16>) -> io::Result<()> 
         mount_table,
         initial_issues,
     };
+    Ok(plan)
+}
 
+pub fn run_with_port(request: ScanRequest, port: Option<u16>) -> io::Result<()> {
+    let plan = scan_plan(request)?;
     let _guard = TerminalGuard::acquire(CrosstermTerminalOps::new())?;
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
