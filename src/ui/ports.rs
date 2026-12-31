@@ -56,7 +56,12 @@ pub(super) fn ports_text_lines(
         return port_detail_view_lines(snapshot, width, height);
     }
     let Some(listeners) = snapshot.ports.value() else {
-        return vec!["PORTS".to_string(), "listeners unavailable".to_string()];
+        let message = match &snapshot.ports {
+            Observation::NotStarted => "Listener scan not started",
+            Observation::InProgress => "Scanning listeners…",
+            _ => "Listener scan failed · i diagnostics",
+        };
+        return vec!["PORTS".to_string(), message.into()];
     };
     let mut rows = listeners
         .iter()
@@ -102,11 +107,23 @@ pub(super) fn ports_text_lines(
         "BIND ADDRESS         PROCESS       PID  UPTIME TTY   SIGNAL".to_string(),
     ];
 
+    if rows.is_empty() {
+        if !matches!(snapshot.ports, Observation::Success { .. }) {
+            lines.push("Listener data incomplete · i diagnostics".into());
+        }
+        if !listeners.is_empty() {
+            if snapshot.interaction.port_key_filter.is_some() {
+                lines.push("Related listeners only".into());
+            }
+            lines.push(shared::no_matches(snapshot, listeners.len()));
+        } else if matches!(snapshot.ports, Observation::Success { .. }) {
+            lines.push("no listeners".into());
+        }
+    }
     if let Some(missing) = &snapshot.missing_listener {
         rows.push(missing.clone());
     }
     if rows.is_empty() {
-        lines.push("no listeners".to_string());
         return lines;
     }
 

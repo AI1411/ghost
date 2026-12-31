@@ -61,6 +61,23 @@ pub(super) fn storage_text_lines(
             format_byte_count(filtered_total),
             snapshot.interaction.cleanup_selections.len()
         )];
+        if filtered.is_empty() {
+            match &snapshot.disk {
+                DiskScanStatus::NotStarted => lines.push("Scan not started".into()),
+                DiskScanStatus::InProgress => lines.push("Scanning storage…".into()),
+                DiskScanStatus::Failure { .. } => lines.push("Scan failed · i diagnostics".into()),
+                DiskScanStatus::Partial { .. } => {
+                    lines.push("Incomplete scan · i diagnostics".into())
+                }
+                DiskScanStatus::Success { .. } if snapshot.artifacts.is_empty() => {
+                    lines.push("No artifacts detected".into())
+                }
+                _ => {}
+            }
+            if !snapshot.artifacts.is_empty() {
+                lines.push(shared::no_matches(snapshot, snapshot.artifacts.len()));
+            }
+        }
         lines.extend(filtered.iter().skip(scroll).take(capacity).map(|item| {
             artifact_line(
                 item,
