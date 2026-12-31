@@ -27,7 +27,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  v view all selected items; Space unselect, Esc return to list".to_string(),
         "  c review selected cleanup targets; Cancel is selected first".to_string(),
         "  x review stopping the selected listener; Cancel is selected first".to_string(),
-        "  p jump from an artifact to its related listeners".to_string(),
+        "  p jump between related listeners and project storage; Esc return".to_string(),
         "  i show scan scope, failures, times, and recovery guidance".to_string(),
         "  ? show this help".to_string(),
         String::new(),

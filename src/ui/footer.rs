@@ -62,6 +62,14 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
         };
     }
     if state.detail_key.is_some() {
+        if snapshot.related_project().is_some() {
+            return vec![
+                "Esc back",
+                "p storage",
+                "Up/Down scroll",
+                "Home/End top/bottom",
+            ];
+        }
         return vec![
             "Esc back",
             "Up/Down scroll",
@@ -173,6 +181,9 @@ fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
             });
             if present {
                 keys.push("Enter detail");
+                if snapshot.related_project().is_some() {
+                    keys.push("p storage");
+                }
                 if !matches!(snapshot.ports, Observation::Stale { .. }) {
                     keys.push("x stop review");
                 }

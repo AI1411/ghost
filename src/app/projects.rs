@@ -14,7 +14,7 @@ pub enum StorageView {
     Changes,
     Project {
         path: PathBuf,
-        query: String,
+        list_query: Option<String>,
         scroll: usize,
     },
 }
@@ -40,6 +40,29 @@ fn boundary(item: &ArtifactPresentation) -> Option<&Path> {
 }
 
 impl RenderSnapshot {
+    pub(crate) fn related_project(&self) -> Option<&Listener> {
+        let state = &self.interaction;
+        if state.tab != AppTab::Ports || matches!(self.ports, Observation::Stale { .. }) {
+            return None;
+        }
+        let mut rows: Vec<_> = self
+            .ports
+            .value()?
+            .iter()
+            .filter(|row| state.detail_key.is_some() || state.matches_listener(row))
+            .cloned()
+            .collect();
+        sort_listeners(&mut rows, state.port_sort);
+        let key = state.detail_key.as_ref().or(state.selection_key.as_ref());
+        let selected = rows
+            .iter()
+            .find(|row| key.is_none_or(|k| listener_key(row) == *k))?;
+        self.artifacts
+            .iter()
+            .flat_map(|item| &item.related_listeners)
+            .find(|row| row.key == selected.key && row.project_boundary.is_some())
+    }
+
     pub(crate) fn storage_scope_count(&self) -> usize {
         match &self.interaction.storage_view {
             StorageView::Changes => self.changes_for_query("").len(),
@@ -143,7 +166,7 @@ impl AppController {
         if let Some(row) = snapshot.project_rows().iter().find(|row| row.key() == key) {
             self.change_storage_view(StorageView::Project {
                 path: row.path.to_owned(),
-                query: self.interaction.search.clone(),
+                list_query: Some(self.interaction.search.clone()),
                 scroll: self.interaction.scroll,
             });
         }
