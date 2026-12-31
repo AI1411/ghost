@@ -554,7 +554,7 @@ fn comparison_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> V
         .into(),
     );
     if rows.is_empty() {
-        lines.push("No matching artifacts".into());
+        empty_storage(snapshot, &mut lines);
     }
     let start = state.scroll.min(rows.len().saturating_sub(1));
     for (index, row) in rows
