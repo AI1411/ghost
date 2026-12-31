@@ -589,6 +589,40 @@ mod tests {
     }
 
     #[test]
+    fn protect_is_path_scoped_and_keeps_artifacts_visible() {
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        for dir in ["one/demo", "two/demo"] {
+            let project = plan.home.join(dir);
+            std::fs::create_dir_all(project.join("node_modules")).unwrap();
+            std::fs::write(project.join("package.json"), "{}").unwrap();
+        }
+        let request = crate::cli::Cli::parse_from([
+            "ghost",
+            "scan",
+            "--protect",
+            "one/demo",
+            "--protect",
+            "./node-a",
+        ])
+        .scan_request();
+        plan.protected = crate::scope::PathSet::new(&request.protected, &plan.home);
+        let worker = spawn_disk_worker(1, plan, 16);
+        let mut count = 0;
+        while let Some(event) = worker.queue.pop() {
+            if let DiskWorkerEvent::Artifact { artifact, .. } = event {
+                count += 1;
+                let expected = artifact.path.starts_with(fixture.home.join("one/demo"))
+                    || artifact.path.starts_with(fixture.home.join("node-a"));
+                assert_eq!(artifact.cleanup_protected, expected);
+                assert_eq!(crate::cleanup::cleanup_candidate(&artifact), !expected);
+            }
+        }
+        worker.join();
+        assert_eq!(count, 4);
+    }
+
+    #[test]
     fn exclusions_apply_to_explicit_roots_caches_and_artifact_interiors_on_rescan() {
         use std::os::unix::fs::MetadataExt;
         let fixture = Fixture::new();

@@ -375,6 +375,9 @@ fn storage_marks_cleanup_selection_and_ineligible_caches() {
     cache.artifact.kind = ArtifactKind::ToolCache;
     cache.artifact.detection_reason = DetectionReason::KnownToolCache;
     assert_eq!(cleanup_selection_mark(&cache, &snapshot), "[-]");
+    let mut protected = item.clone();
+    protected.artifact.cleanup_protected = true;
+    assert_eq!(cleanup_selection_mark(&protected, &snapshot), "[P]");
 }
 
 #[test]

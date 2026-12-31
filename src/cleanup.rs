@@ -641,6 +641,33 @@ mod tests {
     }
 
     #[test]
+    fn protected_selection_stays_held_during_review_and_execution() {
+        let fixture = VerificationFixture::new();
+        let mut selection = fixture.selection();
+        selection.protected = true;
+        let mut report = verify(
+            &selection,
+            &successful_ports(vec![], SystemTime::UNIX_EPOCH),
+        );
+        assert_eq!(
+            only_decision(&report),
+            &CleanupDecision::Hold(CleanupHoldReason::Protected)
+        );
+        report.items[0].decision = CleanupDecision::Candidate;
+        let execution = execute_cleanup_report_with_scanner(
+            &report,
+            Some(&test_mount_table()),
+            SystemTime::UNIX_EPOCH,
+            successful_fresh_ports,
+        );
+        assert_eq!(
+            execution.items[0].status,
+            CleanupExecutionStatus::Held(CleanupHoldReason::Protected)
+        );
+        assert!(fixture.artifact.exists());
+    }
+
+    #[test]
     fn verification_accepts_an_unchanged_inactive_target() {
         let fixture = VerificationFixture::new();
         let selection = fixture.selection();
