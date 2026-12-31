@@ -13,13 +13,21 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+fn parse_port(value: &str) -> Result<u16, &'static str> {
+    value
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or("expected a TCP port from 1 to 65535\n\nUsage: ghost port <PORT>")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum Command {
     /// Scan development artifacts and listeners.
     Scan(ScanCommand),
     /// Show your TCP listeners on one port (1-65535).
     Port {
-        #[arg(value_parser = clap::value_parser!(u16).range(1..))]
+        #[arg(value_parser = parse_port)]
         port: u16,
     },
 }
@@ -142,7 +150,10 @@ mod tests {
             vec!["ghost", "port", "65536"],
             vec!["ghost", "port", "abc"],
         ] {
-            assert!(try_parse(&args).is_err());
+            assert!(try_parse(&args)
+                .unwrap_err()
+                .to_string()
+                .contains("Usage: ghost port <PORT>"));
         }
         for port in [1, 3000, 65535] {
             assert_eq!(
