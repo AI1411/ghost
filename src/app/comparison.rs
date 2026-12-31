@@ -8,8 +8,14 @@ use crate::{display::sanitize_path_bytes, domain::ByteCount, runtime::DiskScanSt
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Baseline {
-    sizes: BTreeMap<PathBuf, ByteCount>,
+    sizes: BTreeMap<PathBuf, BaselineEntry>,
     complete: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BaselineEntry {
+    size: ByteCount,
+    missing: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +55,34 @@ impl Baseline {
             _ => return None,
         };
         Some(Self {
-            sizes: artifacts.iter().map(|a| (a.path.clone(), a.size)).collect(),
+            sizes: artifacts
+                .iter()
+                .map(|a| {
+                    (
+                        a.path.clone(),
+                        BaselineEntry {
+                            size: a.size,
+                            missing: false,
+                        },
+                    )
+                })
+                .collect(),
             complete,
         })
+    }
+
+    // A missing manifest can remove a still-existing directory from detection.
+    // Verify only unmatched paths once at completion, never during rendering.
+    pub(super) fn verify_missing(&mut self, artifacts: &[crate::domain::Artifact]) {
+        use crate::platform::{inspect_link_free, LinkInspection};
+        let present = artifacts
+            .iter()
+            .map(|a| a.path.as_path())
+            .collect::<std::collections::HashSet<_>>();
+        for (path, entry) in &mut self.sizes {
+            entry.missing = !present.contains(path.as_path())
+                && matches!(inspect_link_free(path), LinkInspection::Missing(_));
+        }
     }
 
     fn compare<'a>(&'a self, status: &'a DiskScanStatus, query: &str) -> Vec<Change<'a>> {
@@ -63,7 +94,14 @@ impl Baseline {
         let mut pairs: BTreeMap<&Path, _> = self
             .sizes
             .iter()
-            .map(|(path, size)| (path.as_path(), (Sample::Measured(*size), missing)))
+            .map(|(path, entry)| {
+                let after = if entry.missing {
+                    missing
+                } else {
+                    Sample::Unknown
+                };
+                (path.as_path(), (Sample::Measured(entry.size), after))
+            })
             .collect();
         let initial = if self.complete {
             Sample::Absent
@@ -164,7 +202,7 @@ mod tests {
     #[test]
     fn growth_order_includes_new_removed_and_unknown_sizes() {
         use ByteCount::{AtLeast, Exact};
-        let baseline = Baseline::capture(&scan(
+        let mut baseline = Baseline::capture(&scan(
             &[("gone", Exact(9)), ("a", Exact(1)), ("b", AtLeast(3))],
             false,
         ))
@@ -173,6 +211,9 @@ mod tests {
             &[("new", Exact(2)), ("a", Exact(u64::MAX)), ("b", Exact(6))],
             false,
         );
+        if let DiskScanStatus::Success { artifacts, .. } = &current {
+            baseline.verify_missing(artifacts);
+        }
         let rows = baseline.compare(&current, "");
         assert_eq!(
             rows.iter().map(Change::delta).collect::<Vec<_>>(),
@@ -180,6 +221,24 @@ mod tests {
         );
         assert_eq!(rows[1].before, Sample::Absent);
         assert_eq!(rows[2].after, Sample::Absent);
+    }
+
+    #[test]
+    fn loss_of_detection_is_not_proof_of_removal() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().canonicalize().unwrap().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let mut baseline = Baseline::capture(&scan(
+            &[(target.to_str().unwrap(), ByteCount::Exact(42))],
+            false,
+        ))
+        .unwrap();
+        let empty = scan(&[], false);
+        baseline.verify_missing(&[]);
+        assert_eq!(baseline.compare(&empty, "")[0].delta(), None);
+        std::fs::remove_dir(&target).unwrap();
+        baseline.verify_missing(&[]);
+        assert_eq!(baseline.compare(&empty, "")[0].delta(), Some(-42));
     }
 
     #[test]
