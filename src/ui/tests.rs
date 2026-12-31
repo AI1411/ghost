@@ -506,6 +506,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
         })
         .collect::<Vec<_>>();
     let snapshot = RenderSnapshot {
+        observed_at: UNIX_EPOCH,
         interaction: InteractionState {
             tab: AppTab::Storage,
             search: String::new(),

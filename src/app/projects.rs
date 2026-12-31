@@ -119,6 +119,7 @@ impl RenderSnapshot {
 
     pub(crate) fn visible_artifacts(&self) -> Vec<&ArtifactPresentation> {
         let state = &self.interaction;
+        let query = conditions::Query::parse(state.active_search());
         self.artifacts
             .iter()
             .filter(|item| {
@@ -133,7 +134,7 @@ impl RenderSnapshot {
                         &state.storage_kind_filters,
                         &state.storage_state_filters,
                     )
-                    && artifact_matches_search(item, state.active_search())
+                    && query.matches(item, self.observed_at)
             })
             .collect()
     }
