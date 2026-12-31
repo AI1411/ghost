@@ -8,6 +8,14 @@ pub(super) fn storage_text_lines(
     if snapshot.interaction.detail_key.is_some() {
         return storage_detail_view_lines(snapshot, width, height);
     }
+    storage_list_layout(snapshot, width, height).0
+}
+
+pub(crate) fn storage_list_layout(
+    snapshot: &RenderSnapshot,
+    width: usize,
+    height: usize,
+) -> (Vec<String>, usize) {
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
     } else {
@@ -143,10 +151,10 @@ pub(super) fn storage_text_lines(
             })
             .sum::<usize>();
         if rows <= available_rows {
-            return lines;
+            return (lines, capacity);
         }
     }
-    build_lines(1)
+    (build_lines(1), 1)
 }
 
 fn storage_detail_view_lines(
