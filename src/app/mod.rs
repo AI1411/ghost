@@ -4,6 +4,7 @@ mod conditions;
 mod events;
 mod input;
 mod navigation;
+mod port_history;
 mod process_stop_flow;
 mod projects;
 pub use projects::StorageView;
@@ -54,6 +55,7 @@ pub enum AppInput {
     Rescan,
     NextTab,
     JumpToPorts,
+    ShowPortHistory,
     StartSearch,
     ResetFilters,
     ToggleFilterMode,
@@ -182,6 +184,8 @@ pub struct InteractionState {
     pub filter_modal: bool,
     pub diagnostics_open: bool,
     pub help_open: bool,
+    pub history_open: bool,
+    pub port_history: std::sync::Arc<std::collections::VecDeque<String>>,
     pub overlay_scroll: usize,
     pub selection_key: Option<String>,
     pub scroll: usize,
@@ -258,6 +262,7 @@ fn default_process_stop_executor() -> ProcessStopExecutor {
 
 #[derive(Debug)]
 pub struct AppController {
+    history: port_history::History,
     pub runtime: RuntimeState,
     pub ports_scheduler: PortsPollController,
     artifacts_in_generation: Vec<Artifact>,
@@ -279,6 +284,7 @@ impl AppController {
     pub fn new() -> Self {
         Self {
             runtime: RuntimeState::new(),
+            history: port_history::History::default(),
             ports_scheduler: PortsPollController::new(),
             artifacts_in_generation: Vec::new(),
             volume: None,
@@ -307,6 +313,7 @@ impl AppController {
     pub fn is_overlay_open(&self) -> bool {
         self.interaction.diagnostics_open
             || self.interaction.help_open
+            || self.interaction.history_open
             || self.interaction.cleanup_review.is_some()
             || self.interaction.process_stop_review.is_some()
     }

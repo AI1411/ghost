@@ -17,6 +17,7 @@ impl AppController {
         self.interaction.filter_modal = false;
         self.interaction.diagnostics_open = false;
         self.interaction.help_open = false;
+        self.interaction.history_open = false;
         self.interaction.cleanup_review = None;
         self.interaction.process_stop_review = None;
         self.interaction.overlay_scroll = 0;
@@ -649,7 +650,11 @@ impl AppController {
             self.interaction.filter_modal = false;
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
-        if self.interaction.diagnostics_open || self.interaction.help_open {
+        if self.interaction.diagnostics_open
+            || self.interaction.help_open
+            || self.interaction.history_open
+        {
+            self.interaction.history_open = false;
             self.interaction.diagnostics_open = false;
             self.interaction.help_open = false;
             self.interaction.overlay_scroll = 0;

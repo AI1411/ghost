@@ -522,6 +522,8 @@ fn long_selected_path_leaves_room_for_related_listeners() {
             filter_modal: false,
             diagnostics_open: false,
             help_open: false,
+            history_open: false,
+            port_history: Default::default(),
             overlay_scroll: 0,
             selection_key: None,
             scroll: 0,
