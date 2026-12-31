@@ -1106,6 +1106,27 @@ fn storage_filters_or_within_a_group_and_and_across_groups_and_search() {
 }
 
 #[test]
+fn reset_restores_all_listeners_after_an_empty_exact_port_lookup() {
+    let mut app = AppController::new();
+    app.open_port(3000);
+    app.startup();
+    app.handle_ports_result(
+        app.runtime.ports_request,
+        PortsOutcome::Success {
+            listeners: vec![listener(13000, None)],
+        },
+        T0,
+    );
+    assert!(app.current_port_keys().is_empty());
+    assert!(matches!(
+        app.handle_input(AppInput::ResetFilters, 0, 24, 80)
+            .as_slice(),
+        [AppAction::Render(_)]
+    ));
+    assert_eq!(app.current_port_keys().len(), 1);
+}
+
+#[test]
 fn exact_port_filters_navigation_across_refreshes_until_escape() {
     let mut app = AppController::new();
     app.open_port(3000);

@@ -16,7 +16,10 @@ impl AppController {
                 self.interaction.storage_kind_filters.clear();
                 self.interaction.storage_state_filters.clear();
             }
-            AppTab::Ports => self.interaction.port_key_filter = None,
+            AppTab::Ports => {
+                self.interaction.port_key_filter = None;
+                self.interaction.exact_port = None;
+            }
             AppTab::Overview => unreachable!(),
         }
         self.interaction.scroll = 0;
