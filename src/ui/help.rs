@@ -15,6 +15,7 @@ pub fn help_text_lines() -> Vec<String> {
         "  Up/Down/PgUp/PgDn move selection or scroll details".to_string(),
         "  Home/End first/last result or top/bottom of text".to_string(),
         "  Enter open detail or commit search".to_string(),
+        "  Enter again in Storage detail: directory sizes; Esc up one level".into(),
         "  Esc close detail/help/diagnostics, clear search, or return".to_string(),
         "  r rescan storage and listeners".to_string(),
         "  / search; typing q or digits while editing enters text".to_string(),

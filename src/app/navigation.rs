@@ -622,6 +622,8 @@ impl AppController {
             self.interaction.selection_key = Some(selected.clone());
             self.interaction.detail_key = Some(selected);
             self.interaction.detail_scroll = 0;
+        } else if let Some(tree) = self.snapshot().detail_breakdown() {
+            self.interaction.breakdown = Some(tree);
         } else if self.interaction.tab == AppTab::Storage && self.interaction.detail_key.is_none() {
             let keys = self.current_storage_keys();
             let selected = match self.interaction.selection_key.as_ref() {

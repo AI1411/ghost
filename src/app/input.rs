@@ -8,6 +8,9 @@ impl AppController {
         viewport_height: usize,
         viewport_width: usize,
     ) -> Vec<AppAction> {
+        if self.interaction.breakdown.is_some() && input != AppInput::Quit {
+            return self.handle_breakdown(input, viewport_height);
+        }
         if self.interaction.process_stop_review.is_some()
             && !matches!(input, AppInput::Quit | AppInput::Resize)
         {
