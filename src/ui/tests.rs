@@ -262,6 +262,7 @@ fn japanese_artifact_app() -> crate::app::AppController {
             },
             directories: Default::default(),
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: None,
         },
     });
@@ -450,6 +451,7 @@ fn presentation(live: bool, port: u16) -> crate::app::ArtifactPresentation {
         latest_modified: Measurement::complete(UNIX_EPOCH),
         directories: Default::default(),
         shared_files: false,
+        cleanup_protected: false,
         project_boundary: Some(PathBuf::from("/repo/app")),
     };
     let listener = Listener {

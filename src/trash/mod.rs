@@ -354,6 +354,7 @@ mod tests {
             latest_modified: crate::domain::Measurement::unknown(),
             directories: Default::default(),
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: Some(project.clone()),
         };
         let selection =

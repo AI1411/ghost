@@ -103,6 +103,7 @@ fn scan_fixture(request: &ScanRequest, cwd: &Path, home: &Path) -> Vec<Artifact>
     let scope = resolve_scope(request, cwd, home);
     assert!(!scope.scan_failed(), "fixture roots should resolve");
     let config = WalkConfig {
+        excludes: Default::default(),
         home: Some(home.to_path_buf()),
         trash_paths: vec![home.join(".Trash"), home.join(".local/share/Trash")],
         mount_table: None,
@@ -185,6 +186,7 @@ fn scan_fixture(request: &ScanRequest, cwd: &Path, home: &Path) -> Vec<Artifact>
                 latest_modified: measured.latest_modified,
                 directories: measured.directories.into(),
                 shared_files: measured.shared_files,
+                cleanup_protected: false,
                 project_boundary: None,
             }
         })
@@ -250,6 +252,7 @@ fn artifact_paths(artifacts: &[Artifact]) -> Vec<PathBuf> {
 
 fn request_default() -> ScanRequest {
     ScanRequest {
+        excludes: vec![],
         origin: ScanOrigin::DefaultHome,
         paths: Vec::new(),
     }
@@ -345,10 +348,12 @@ fn explicit_hidden_roots_differ_from_default_and_order_is_deterministic() {
     let hidden = fixture.home.join(".hidden");
     let project = fixture.home.join("project-node");
     let forward = ScanRequest {
+        excludes: vec![],
         origin: ScanOrigin::ExplicitPaths,
         paths: vec![hidden.clone(), project.clone()],
     };
     let reverse = ScanRequest {
+        excludes: vec![],
         origin: ScanOrigin::ExplicitPaths,
         paths: vec![project, hidden],
     };
@@ -374,6 +379,7 @@ fn artifact_itself_as_explicit_root_is_detected_once() {
     let fixture = Fixture::new();
     let artifact_root = fixture.home.join("project-node/node_modules");
     let request = ScanRequest {
+        excludes: vec![],
         origin: ScanOrigin::ExplicitPaths,
         paths: vec![artifact_root.clone()],
     };

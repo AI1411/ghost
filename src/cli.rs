@@ -34,6 +34,9 @@ pub enum Command {
 
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
 pub struct ScanCommand {
+    /// Skip this path and its descendants. Repeat for multiple paths.
+    #[arg(long = "exclude", value_name = "PATH")]
+    pub excludes: Vec<PathBuf>,
     /// Directories to scan instead of the current user's home.
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
@@ -50,6 +53,7 @@ pub enum ScanOrigin {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRequest {
+    pub excludes: Vec<PathBuf>,
     pub origin: ScanOrigin,
     pub paths: Vec<PathBuf>,
 }
@@ -80,7 +84,15 @@ impl Cli {
             ScanOrigin::ExplicitPaths
         };
 
-        ScanRequest { origin, paths }
+        let excludes = match &self.command {
+            Some(Command::Scan(command)) => command.excludes.clone(),
+            _ => vec![],
+        };
+        ScanRequest {
+            origin,
+            paths,
+            excludes,
+        }
     }
 
     pub fn launch_plan(&self, stdin_is_tty: bool, stdout_is_tty: bool) -> LaunchPlan {

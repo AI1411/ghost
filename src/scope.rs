@@ -8,6 +8,58 @@ use crate::{
     platform::LinkInspection,
 };
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathSet(Vec<PathBuf>);
+
+impl PathSet {
+    pub fn new(paths: &[PathBuf], cwd: &Path) -> Self {
+        Self(paths.iter().map(|p| absolute_lexical(p, cwd)).collect())
+    }
+    pub fn contains(&self, path: &Path) -> bool {
+        self.0.iter().any(|root| within(path, root))
+    }
+    pub fn overlaps(&self, path: &Path) -> bool {
+        self.contains(path) || self.0.iter().any(|root| within(root, path))
+    }
+}
+
+fn within(path: &Path, root: &Path) -> bool {
+    if path.starts_with(root) {
+        return true;
+    }
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let prefix: PathBuf = path.components().take(root.components().count()).collect();
+    if prefix.components().count() != root.components().count()
+        || (prefix.as_os_str().is_ascii()
+            && root.as_os_str().is_ascii()
+            && !prefix.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+    {
+        return false;
+    }
+    if !matches!(
+        crate::platform::inspect_link_free(root),
+        LinkInspection::Clear
+    ) || !matches!(
+        crate::platform::inspect_link_free(&prefix),
+        LinkInspection::Clear
+    ) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (prefix.symlink_metadata(), root.symlink_metadata()) else {
+        return false;
+    };
+    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+        return false;
+    }
+    // Different hard-link names share an inode, not an exclusion.
+    a.is_dir()
+        || a.nlink() == 1
+        || matches!((prefix.canonicalize(), root.canonicalize()), (Ok(left), Ok(right)) if left == right)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRoot {
     pub path: PathBuf,
@@ -84,8 +136,12 @@ pub fn resolve_scope(request: &ScanRequest, cwd: &Path, home: &Path) -> ScopeRes
     let mut valid = Vec::new();
     let mut rejected = Vec::new();
 
+    let excludes = PathSet::new(&request.excludes, cwd);
     for (input, explicit) in inputs {
         let resolved = absolute_lexical(&input, cwd);
+        if excludes.contains(&resolved) {
+            continue;
+        }
         if input.as_os_str().is_empty() {
             rejected.push(RejectedRoot {
                 input,
@@ -206,11 +262,13 @@ mod tests {
     fn request(paths: &[&str]) -> ScanRequest {
         if paths.is_empty() {
             ScanRequest {
+                excludes: vec![],
                 origin: ScanOrigin::DefaultHome,
                 paths: Vec::new(),
             }
         } else {
             ScanRequest {
+                excludes: vec![],
                 origin: ScanOrigin::ExplicitPaths,
                 paths: paths.iter().map(PathBuf::from).collect(),
             }
@@ -221,6 +279,48 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let root = temp.path().canonicalize().expect("canonical tempdir");
         (temp, root)
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn unicode_aliases_follow_the_volume_case_rules() {
+        let (_temp, root) = canonical_tempdir();
+        let folder = root.join("Äpp");
+        std::fs::create_dir_all(folder.join("target/tmp")).unwrap();
+        let alias = root.join("äpp");
+        let set = PathSet::new(&[alias.join("target/tmp")], &root);
+        assert_eq!(set.contains(&folder.join("target/tmp")), alias.exists());
+        assert_eq!(set.overlaps(&folder.join("target")), alias.exists());
+    }
+
+    #[test]
+    fn excluding_one_hardlink_keeps_the_other_name() {
+        let (_temp, root) = canonical_tempdir();
+        let excluded = root.join("除外");
+        let kept = root.join("残す");
+        std::fs::write(&excluded, b"data").unwrap();
+        std::fs::hard_link(&excluded, &kept).unwrap();
+        let set = PathSet::new(&[excluded], &root);
+        assert!(!set.contains(&kept));
+    }
+
+    #[test]
+    fn missing_excluded_explicit_root_is_not_an_error() {
+        let (_temp, root) = canonical_tempdir();
+        let request = crate::cli::Cli::parse_from([
+            "ghost",
+            "scan",
+            ".",
+            "missing/path",
+            "--exclude",
+            "missing",
+            "--exclude",
+            "other",
+        ])
+        .scan_request();
+        let scope = resolve_scope(&request, &root, &root);
+        assert_eq!(scope.roots.len(), 1);
+        assert!(scope.rejected.is_empty());
     }
 
     #[test]

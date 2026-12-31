@@ -213,6 +213,7 @@ pub struct Artifact {
     pub size: ByteCount,
     pub latest_modified: Measurement<SystemTime>,
     pub shared_files: bool,
+    pub cleanup_protected: bool,
     pub project_boundary: Option<PathBuf>,
 }
 
@@ -366,6 +367,7 @@ mod tests {
             latest_modified: Measurement::complete(UNIX_EPOCH),
             directories: Default::default(),
             shared_files: false,
+            cleanup_protected: false,
             project_boundary: Some(PathBuf::from("/tmp/project")),
         };
 

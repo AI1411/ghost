@@ -23,6 +23,7 @@ pub(crate) fn artifact(
         },
         directories: Default::default(),
         shared_files: false,
+        cleanup_protected: false,
         project_boundary: boundary.map(PathBuf::from),
     }
 }

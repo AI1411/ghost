@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    cache::{probe_standard_caches, CachePlatform, CacheRejection, CacheStatus},
+    cache::{probe_in_scope, CachePlatform, CacheRejection, CacheStatus},
     candidates::{merge_candidates, CandidateInput, CandidateSource},
     detect::{detect_artifact, ArtifactCategory, ArtifactDetection, DetectionRule},
     domain::{
@@ -192,6 +192,7 @@ fn event_generation(event: &DiskWorkerEvent) -> u64 {
 
 #[derive(Debug, Clone)]
 pub struct DiskWorkerPlan {
+    pub excludes: crate::scope::PathSet,
     pub roots: Vec<ScanRoot>,
     pub home: PathBuf,
     pub trash_paths: Vec<PathBuf>,
@@ -263,6 +264,7 @@ fn run_disk_worker(
     cancel: Arc<AtomicBool>,
 ) {
     let walk_config = WalkConfig {
+        excludes: plan.excludes.clone(),
         home: Some(plan.home.clone()),
         trash_paths: plan.trash_paths.clone(),
         mount_table: plan.mount_table.clone(),
@@ -273,6 +275,7 @@ fn run_disk_worker(
 
     let cache_paths = crate::cache::standard_cache_paths(&plan.home, plan.cache_platform);
     let mut roots = plan.roots.clone();
+    roots.retain(|root| !plan.excludes.contains(&root.path));
     if plan.cache_platform == CachePlatform::MacOs {
         for root in &mut roots {
             for (_, cache) in &cache_paths {
@@ -368,11 +371,12 @@ fn run_disk_worker(
         }
     }
 
-    for probe in probe_standard_caches(
+    for probe in probe_in_scope(
         &plan.home,
         plan.cache_platform,
         &roots,
         plan.mount_table.as_ref(),
+        &plan.excludes,
     ) {
         match probe.status {
             CacheStatus::Present => inputs.push(CandidateInput {
@@ -408,6 +412,7 @@ fn run_disk_worker(
         let measured = measure_tree_with_registry_and_control(
             &candidate.path,
             &MeasureConfig {
+                excludes: plan.excludes.clone(),
                 mount_table: plan.mount_table.clone(),
             },
             &mut hardlinks,
@@ -425,6 +430,7 @@ fn run_disk_worker(
             latest_modified: measured.latest_modified,
             directories: measured.directories.into(),
             shared_files: measured.shared_files,
+            cleanup_protected: plan.excludes.overlaps(&candidate.path),
             project_boundary: candidate.path.parent().and_then(|parent| {
                 match boundary_finder.find(parent, plan.mount_table.as_ref()) {
                     BoundaryOutcome::Found(boundary) => Some(boundary),
@@ -458,13 +464,14 @@ fn run_disk_worker(
         Err(error) => issues.push(volume_issue(&plan.home, error)),
     }
 
-    let completion = if candidates.is_empty() && plan.roots.is_empty() {
-        DiskWorkerCompletion::Failure { issues }
-    } else if issues.is_empty() {
-        DiskWorkerCompletion::Success
-    } else {
-        DiskWorkerCompletion::Partial { issues }
-    };
+    let completion =
+        if candidates.is_empty() && plan.roots.is_empty() && !plan.initial_issues.is_empty() {
+            DiskWorkerCompletion::Failure { issues }
+        } else if issues.is_empty() {
+            DiskWorkerCompletion::Success
+        } else {
+            DiskWorkerCompletion::Partial { issues }
+        };
     queue.send_confirmed(DiskWorkerEvent::Completed {
         generation,
         completion,
@@ -551,6 +558,7 @@ mod tests {
 
         fn plan(&self) -> DiskWorkerPlan {
             DiskWorkerPlan {
+                excludes: Default::default(),
                 roots: vec![ScanRoot {
                     path: self.home.clone(),
                     explicit: false,
@@ -576,6 +584,54 @@ mod tests {
             }
         }
         artifacts
+    }
+
+    #[test]
+    fn exclusions_apply_to_explicit_roots_caches_and_artifact_interiors_on_rescan() {
+        use std::os::unix::fs::MetadataExt;
+        let fixture = Fixture::new();
+        let mut plan = fixture.plan();
+        let root = plan.home.join("node-a/node_modules");
+        let cache = plan.home.join(".gradle/caches");
+        std::fs::create_dir_all(&cache).unwrap();
+        plan.roots.push(ScanRoot {
+            path: cache,
+            explicit: true,
+        });
+        std::fs::write(root.join("package/index.js"), vec![1; 65536]).unwrap();
+        std::fs::write(root.join("package2"), "keep").unwrap();
+        plan.excludes = crate::scope::PathSet::new(
+            &[
+                "node-b".into(),
+                "./node-a/node_modules/package".into(),
+                ".gradle".into(),
+            ],
+            &plan.home,
+        );
+        for generation in [1, 2] {
+            let worker = spawn_disk_worker(generation, plan.clone(), 16);
+            let mut count = 0;
+            while let Some(event) = worker.queue.pop() {
+                if let DiskWorkerEvent::Artifact { artifact, .. } = event {
+                    count += 1;
+                    assert_eq!(artifact.path, root);
+                    assert_eq!(
+                        artifact.size,
+                        ByteCount::Exact(
+                            (root.metadata().unwrap().blocks()
+                                + root.join("package2").metadata().unwrap().blocks())
+                                * 512
+                        )
+                    );
+                    assert!(!crate::cleanup::cleanup_candidate(&artifact));
+                    let selected =
+                        crate::cleanup::capture_selection(&artifact, std::time::UNIX_EPOCH);
+                    assert!(selected.protected);
+                }
+            }
+            worker.join();
+            assert_eq!(count, 1);
+        }
     }
 
     #[test]

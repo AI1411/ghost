@@ -208,6 +208,7 @@ mod tests {
                 latest_modified: Measurement::complete(UNIX_EPOCH + Duration::from_secs(1)),
                 directories: Default::default(),
                 shared_files: false,
+                cleanup_protected: false,
                 project_boundary: Some(PathBuf::from(boundary)),
             },
             live: true,

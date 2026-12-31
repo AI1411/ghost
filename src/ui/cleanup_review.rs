@@ -291,6 +291,7 @@ fn cleanup_hold_reason(reason: &CleanupHoldReason) -> String {
             "The latest listener state is unavailable or incomplete".to_string()
         }
         CleanupHoldReason::Live => "A new listener was detected after selection".to_string(),
+        CleanupHoldReason::Protected => "Protected by scan settings".into(),
         CleanupHoldReason::UnsupportedEnvironment => {
             "This environment cannot guarantee a safe move to Trash".to_string()
         }

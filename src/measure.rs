@@ -17,6 +17,7 @@ use crate::{
 
 #[derive(Debug, Clone, Default)]
 pub struct MeasureConfig {
+    pub excludes: crate::scope::PathSet,
     pub mount_table: Option<MountTable>,
 }
 
@@ -87,6 +88,13 @@ pub fn measure_tree_with_registry_and_control(
                 first.total = first.total + ByteCount::Unknown;
             }
             break;
+        }
+        if config.excludes.contains(&path) {
+            excluded.push(ExcludedPath {
+                path,
+                reason: ExclusionReason::User,
+            });
+            continue;
         }
         let metadata = match std::fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
@@ -372,6 +380,7 @@ mod tests {
         std::fs::create_dir_all(git.join("objects")).expect("git data");
         std::fs::create_dir_all(&mount).expect("mount");
         let config = MeasureConfig {
+            excludes: Default::default(),
             mount_table: Some(MountTable::new(vec![crate::platform::MountEntry {
                 device: None,
                 root: PathBuf::from("/"),
