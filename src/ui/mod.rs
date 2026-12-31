@@ -174,6 +174,12 @@ pub fn render_app(frame: &mut Frame<'_>, snapshot: &RenderSnapshot) {
             .into_iter()
             .skip(snapshot.interaction.overlay_scroll.min(max_scroll))
             .collect();
+    } else if snapshot.interaction.detail_key.is_none() {
+        for line in &mut lines {
+            if crate::display::cell_width(line) > width {
+                *line = truncate_cells(line, width);
+            }
+        }
     }
     lines.resize(body_height, String::new());
     lines.extend(bottom);

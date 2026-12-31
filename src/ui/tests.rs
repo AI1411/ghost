@@ -410,6 +410,40 @@ fn missing_requested_selection_is_not_replaced_by_first_row() {
 }
 
 #[test]
+fn narrow_ports_end_keeps_the_last_listener_visible() {
+    use crate::{
+        app::{AppController, AppInput},
+        ports_poll::PortsOutcome,
+    };
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut app = AppController::new();
+    app.startup();
+    let listeners = (3000..3020)
+        .map(|port| crate::test_support::listener(port, 1, "start", None))
+        .collect();
+    app.handle_ports_result(
+        1,
+        PortsOutcome::Success { listeners },
+        SystemTime::UNIX_EPOCH,
+    );
+    app.handle_input(AppInput::OpenTab(AppTab::Ports), 0, 16, 40);
+    app.handle_input(AppInput::End, 0, 16, 40);
+    let mut terminal = Terminal::new(TestBackend::new(40, 16)).unwrap();
+    terminal
+        .draw(|frame| render_app(frame, &app.snapshot()))
+        .unwrap();
+    let screen = terminal.backend().to_string();
+    assert!(screen.contains("3019") && screen.contains("›"), "{screen}");
+    let mut snapshot = app.snapshot();
+    if let Observation::Success { value, .. } = &mut snapshot.ports {
+        value.push(crate::test_support::listener(2000, 2, "new", None));
+    }
+    assert!(ports_text_lines(&snapshot, 40, 16)
+        .iter()
+        .any(|row| row.starts_with('›') && row.contains("3019")));
+}
+
+#[test]
 fn ports_summary_counts_endpoints_and_processes_separately() {
     use crate::domain::{AddressFamily, EndpointKey, Listener, Measurement};
     use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
