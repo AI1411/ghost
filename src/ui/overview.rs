@@ -134,7 +134,12 @@ fn overview_search_lines(snapshot: &RenderSnapshot, width: usize, height: usize)
     let scroll = snapshot
         .interaction
         .scroll
-        .min(rows.len().saturating_sub(1));
+        .max(
+            rows.iter()
+                .position(|row| Some(row.key()) == selected_key.as_deref())
+                .map_or(0, |index| (index + 1).saturating_sub(capacity)),
+        )
+        .min(rows.len().saturating_sub(capacity));
     for row in rows.iter().skip(scroll).take(capacity) {
         let marker = if Some(row.key()) == selected_key.as_deref() {
             "›"

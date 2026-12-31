@@ -223,6 +223,8 @@ fn home_end_follow_filtered_order_and_leave_selection_under_overlays() {
     app.interaction.search = "/repo/1".into();
     for tab in [AppTab::Storage, AppTab::Overview] {
         app.switch_tab(tab);
+        app.handle_input(AppInput::End, 0, 24, 80);
+        assert_eq!(app.interaction.scroll, 0);
         app.handle_input(AppInput::End, 0, 8, 80);
         assert_eq!(app.interaction.scroll, 9);
         let key = app.interaction.selection_key.clone();

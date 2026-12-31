@@ -348,7 +348,12 @@ impl AppController {
             }
             let index = if end { keys.len() - 1 } else { 0 };
             self.interaction.selection_key = Some(keys[index].clone());
-            self.interaction.scroll = index;
+            let capacity = match self.interaction.tab {
+                AppTab::Storage => storage_list_capacity(height),
+                AppTab::Ports => ports_list_capacity(height),
+                AppTab::Overview => list_capacity(height),
+            };
+            self.interaction.scroll = (index + 1).saturating_sub(capacity);
         }
         vec![AppAction::Render(Box::new(self.snapshot()))]
     }

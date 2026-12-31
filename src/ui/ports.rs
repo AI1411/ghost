@@ -119,7 +119,7 @@ pub(super) fn ports_text_lines(
     let scroll = snapshot
         .interaction
         .scroll
-        .min(rows.len().saturating_sub(1));
+        .min(rows.len().saturating_sub(capacity));
     for listener in rows.iter().skip(scroll).take(capacity) {
         let key = listener_key(listener);
         let missing = snapshot

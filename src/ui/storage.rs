@@ -48,13 +48,19 @@ pub(super) fn storage_text_lines(
         })
         .collect::<Vec<_>>();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
-    let scroll = snapshot
-        .interaction
-        .scroll
-        .min(filtered.len().saturating_sub(1));
     let (selected_key, selection_missing) =
         choose_storage_selection(&filtered, snapshot.interaction.selection_key.as_ref());
+    let selected_index = selected_key.as_ref().and_then(|key| {
+        filtered
+            .iter()
+            .position(|item| artifact_key(&item.artifact.path) == *key)
+    });
     let build_lines = |capacity: usize| {
+        let scroll = snapshot
+            .interaction
+            .scroll
+            .max(selected_index.map_or(0, |index| (index + 1).saturating_sub(capacity)))
+            .min(filtered.len().saturating_sub(capacity));
         let mut lines = vec![format!(
             "STORAGE - {filter} - {} items, {} - {} selected",
             filtered.len(),
