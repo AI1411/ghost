@@ -192,6 +192,7 @@ fn event_generation(event: &DiskWorkerEvent) -> u64 {
 
 #[derive(Debug, Clone)]
 pub struct DiskWorkerPlan {
+    pub protected: crate::scope::PathSet,
     pub excludes: crate::scope::PathSet,
     pub roots: Vec<ScanRoot>,
     pub home: PathBuf,
@@ -429,7 +430,8 @@ fn run_disk_worker(
             size: measured.size,
             latest_modified: measured.latest_modified,
             shared_files: measured.shared_files,
-            cleanup_protected: plan.excludes.overlaps(&candidate.path),
+            cleanup_protected: plan.excludes.overlaps(&candidate.path)
+                || plan.protected.overlaps(&candidate.path),
             project_boundary: candidate.path.parent().and_then(|parent| {
                 match boundary_finder.find(parent, plan.mount_table.as_ref()) {
                     BoundaryOutcome::Found(boundary) => Some(boundary),
@@ -557,6 +559,7 @@ mod tests {
 
         fn plan(&self) -> DiskWorkerPlan {
             DiskWorkerPlan {
+                protected: Default::default(),
                 excludes: Default::default(),
                 roots: vec![ScanRoot {
                     path: self.home.clone(),

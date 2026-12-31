@@ -263,12 +263,14 @@ mod tests {
         if paths.is_empty() {
             ScanRequest {
                 excludes: vec![],
+                protected: vec![],
                 origin: ScanOrigin::DefaultHome,
                 paths: Vec::new(),
             }
         } else {
             ScanRequest {
                 excludes: vec![],
+                protected: vec![],
                 origin: ScanOrigin::ExplicitPaths,
                 paths: paths.iter().map(PathBuf::from).collect(),
             }
