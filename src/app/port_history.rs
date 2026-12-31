@@ -62,10 +62,8 @@ impl History {
         if let Some(previous) = self.previous.as_ref() {
             if !uncertain.is_empty() {
                 for (addr, owners) in previous {
-                    for owner in owners {
-                        if uncertain.contains(&owner.0) {
-                            current.entry(*addr).or_default().insert(owner.clone());
-                        }
+                    if owners.iter().any(|(pid, _)| uncertain.contains(pid)) {
+                        current.insert(*addr, owners.clone());
                     }
                 }
             }
@@ -131,10 +129,21 @@ mod tests {
             )
         };
         observe(vec![listener(3000, 42, "a", None)]);
-        observe(vec![listener(3001, 43, "b", None)]);
-        observe(vec![]);
+        observe(vec![
+            listener(3000, 44, "c", None),
+            listener(3001, 43, "b", None),
+        ]);
+        observe(vec![listener(3000, 44, "c", None)]);
         assert_eq!(log.len(), 2);
         assert!(log[0].contains("STOP PID 43") && log[1].contains("START PID 43"));
+        history.observe(
+            &PortsOutcome::Success {
+                listeners: vec![listener(3000, 44, "c", None)],
+            },
+            SystemTime::UNIX_EPOCH,
+            &mut log,
+        );
+        assert!(log[0].contains("REPLACED PID 42 -> 44"));
     }
 
     #[test]
