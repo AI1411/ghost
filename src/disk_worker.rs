@@ -463,13 +463,14 @@ fn run_disk_worker(
         Err(error) => issues.push(volume_issue(&plan.home, error)),
     }
 
-    let completion = if candidates.is_empty() && plan.roots.is_empty() {
-        DiskWorkerCompletion::Failure { issues }
-    } else if issues.is_empty() {
-        DiskWorkerCompletion::Success
-    } else {
-        DiskWorkerCompletion::Partial { issues }
-    };
+    let completion =
+        if candidates.is_empty() && plan.roots.is_empty() && !plan.initial_issues.is_empty() {
+            DiskWorkerCompletion::Failure { issues }
+        } else if issues.is_empty() {
+            DiskWorkerCompletion::Success
+        } else {
+            DiskWorkerCompletion::Partial { issues }
+        };
     queue.send_confirmed(DiskWorkerEvent::Completed {
         generation,
         completion,

@@ -127,8 +127,12 @@ pub fn resolve_scope(request: &ScanRequest, cwd: &Path, home: &Path) -> ScopeRes
     let mut valid = Vec::new();
     let mut rejected = Vec::new();
 
+    let excludes = PathSet::new(&request.excludes, cwd);
     for (input, explicit) in inputs {
         let resolved = absolute_lexical(&input, cwd);
+        if excludes.contains(&resolved) {
+            continue;
+        }
         if input.as_os_str().is_empty() {
             rejected.push(RejectedRoot {
                 input,
@@ -278,6 +282,25 @@ mod tests {
         let set = PathSet::new(&[alias.join("target/tmp")], &root);
         assert_eq!(set.contains(&folder.join("target/tmp")), alias.exists());
         assert_eq!(set.overlaps(&folder.join("target")), alias.exists());
+    }
+
+    #[test]
+    fn missing_excluded_explicit_root_is_not_an_error() {
+        let (_temp, root) = canonical_tempdir();
+        let request = crate::cli::Cli::parse_from([
+            "ghost",
+            "scan",
+            ".",
+            "missing/path",
+            "--exclude",
+            "missing",
+            "--exclude",
+            "other",
+        ])
+        .scan_request();
+        let scope = resolve_scope(&request, &root, &root);
+        assert_eq!(scope.roots.len(), 1);
+        assert!(scope.rejected.is_empty());
     }
 
     #[test]
