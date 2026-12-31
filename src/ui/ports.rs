@@ -188,6 +188,16 @@ pub(super) fn listener_row(
     let process = listener
         .process_name
         .as_deref()
+        .map(|name| {
+            let path = std::path::Path::new(name);
+            if path.is_absolute() {
+                path.file_name()
+                    .and_then(|file| file.to_str())
+                    .unwrap_or(name)
+            } else {
+                name
+            }
+        })
         .map(sanitize_text)
         .unwrap_or_else(|| "?".to_string());
     let uptime = listener
@@ -225,22 +235,21 @@ pub(super) fn listener_row(
             width,
         );
     }
-    if width < 104 {
-        return truncate_cells(
-            &format!(
-                "{marker}{endpoint:<21} {process:<12} {:>5} {:>6} {signal}",
-                listener.key.pid, uptime
-            ),
-            width,
-        );
-    }
-    truncate_cells(
-        &format!(
-            "{marker}{endpoint:<21} {process:<12} {:>5} {:>6} {:<5} {signal}",
-            listener.key.pid, uptime, tty
-        ),
-        width,
-    )
+    let mut process = truncate_cells_middle(&process, 12);
+    let padding = 12usize.saturating_sub(crate::display::cell_width(&process));
+    process.extend(std::iter::repeat_n(' ', padding));
+    let tty = if width < 104 {
+        String::new()
+    } else {
+        format!("{tty:<5} ")
+    };
+    let columns = format!(
+        " {process} {:>5} {uptime:>6} {tty}{signal}",
+        listener.key.pid
+    );
+    let available = width.saturating_sub(1 + crate::display::cell_width(&columns));
+    let endpoint = truncate_cells_middle(&endpoint, available);
+    truncate_cells(&format!("{marker}{endpoint:<21}{columns}"), width)
 }
 
 fn endpoint_display(listener: &crate::domain::Listener) -> String {

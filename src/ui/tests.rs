@@ -663,6 +663,24 @@ fn ports_summary_counts_endpoints_and_processes_separately() {
 }
 
 #[test]
+fn long_process_paths_keep_the_selected_pid_and_status_visible() {
+    let mut listener = crate::test_support::listener(54321, 98765, "start", None);
+    listener.process_name = Some(format!("/opt/{}/python", "開発環境".repeat(20)));
+    listener.key.address = "2001:db8:1234:1234:1234:1234:1234:4321".parse().unwrap();
+    listener.key.address_family = crate::domain::AddressFamily::Ipv6;
+    for width in [80, 104] {
+        let row = listener_row(&listener, true, true, width);
+        assert!(row.contains("python"), "{row}");
+        assert!(
+            row.starts_with('›') && row.contains(":54321") && row.contains("98765"),
+            "{row}"
+        );
+        assert!(row.ends_with("No longer listening"), "{row}");
+        assert!(crate::display::cell_width(&row) <= width);
+    }
+}
+
+#[test]
 fn missing_listener_row_says_no_longer_listening() {
     let item = presentation(true, 3000);
     let listener = item.related_listeners[0].clone();
