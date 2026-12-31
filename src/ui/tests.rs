@@ -1,3 +1,48 @@
+#[test]
+fn compact_bind_rows_keep_pid_port_and_status() {
+    let mut listener = crate::test_support::listener(54321, 98765, "start", None);
+    listener.process_name = Some("python".into());
+    listener.has_controlling_terminal = Some(false);
+    for width in [36, 40, 52, 79] {
+        let row = listener_row(&listener, true, false, width);
+        assert!(row.contains("pyt"), "{row}");
+        assert!(
+            row.contains(":54321") && row.contains("98765 DETACHED"),
+            "{row}"
+        );
+        let mut other = listener.clone();
+        other.key.address = "127.0.0.2".parse().unwrap();
+        assert_ne!(row, listener_row(&other, true, false, width));
+    }
+}
+
+#[test]
+fn bind_scope_in_list_and_detail() {
+    let mut listener = crate::test_support::listener(3000, 105, "start", None);
+    for (ip, label) in [
+        ("127.0.0.2", "LOCAL"),
+        ("::1", "LOCAL"),
+        ("::ffff:127.0.0.1", "LOCAL"),
+        ("0.0.0.0", "ALL"),
+        ("::ffff:0.0.0.0", "ALL"),
+        ("::", "ALL"),
+        ("192.0.2.1", "IP"),
+        ("2001:db8::1", "IP"),
+    ] {
+        listener.key.address = ip.parse().unwrap();
+        for width in [40, 80, 104] {
+            let row = listener_row(&listener, true, false, width);
+            assert!(
+                row.starts_with(&format!("›{label} ")) && row.contains(":3000"),
+                "{row}"
+            );
+            assert!(
+                port_detail_lines(&listener, &[], width).contains(&format!("Bind scope: {label}"))
+            );
+        }
+    }
+}
+
 use super::*;
 
 #[test]
@@ -461,6 +506,7 @@ fn long_selected_path_leaves_room_for_related_listeners() {
         })
         .collect::<Vec<_>>();
     let snapshot = RenderSnapshot {
+        observed_at: UNIX_EPOCH,
         interaction: InteractionState {
             tab: AppTab::Storage,
             search: String::new(),
@@ -595,7 +641,10 @@ fn narrow_ports_end_keeps_the_last_listener_visible() {
         .draw(|frame| render_app(frame, &app.snapshot()))
         .unwrap();
     let screen = terminal.backend().to_string();
-    assert!(screen.contains("3019") && screen.contains("›"), "{screen}");
+    assert!(
+        screen.contains("bind 127.0.0.1:3019") && screen.contains("›"),
+        "{screen}"
+    );
     let mut snapshot = app.snapshot();
     if let Observation::Success { value, .. } = &mut snapshot.ports {
         value.push(crate::test_support::listener(2000, 2, "new", None));

@@ -99,7 +99,11 @@ pub(super) fn ports_text_lines(
                 crate::app::PortSort::PidAscending => "pid asc",
             }
         ),
-        "BIND ADDRESS         PROCESS       PID  UPTIME TTY   SIGNAL".to_string(),
+        match width {
+            52..80 => " SCOPE BIND ADDRESS     PID SIGNAL   PROCESS",
+            80..104 => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME SIGNAL",
+            _ => " SCOPE BIND ADDRESS         PROCESS        PID UPTIME TTY   SIGNAL",
+        }.to_string(),
     ];
 
     if rows.is_empty() {
@@ -152,9 +156,6 @@ pub(super) fn ports_text_lines(
         ));
     }
     let remaining = rows.len().saturating_sub(scroll + capacity);
-    if remaining > 0 {
-        lines.push(format!("... {remaining} more (PageDown)"));
-    }
     if let Some(key) = selected_key {
         if let Some(listener) = rows.iter().find(|listener| listener_key(listener) == key) {
             if snapshot
@@ -163,16 +164,24 @@ pub(super) fn ports_text_lines(
                 .is_some_and(|missing| listener_key(missing) == key)
             {
                 lines.push("selected: No longer listening".to_string());
-            } else if let Some(working_directory) = listener.working_directory.value.as_ref() {
-                lines.push(format!(
-                    "working dir {}",
-                    truncate_cells_middle(
-                        &sanitize_path_bytes(working_directory),
-                        width.saturating_sub(13).max(1)
-                    )
-                ));
+            } else {
+                if width < 80 {
+                    lines.push(truncate_cells_middle(
+                        &format!("bind {}", endpoint_display(listener)),
+                        width,
+                    ));
+                }
+                if let Some(dir) = listener.working_directory.value.as_ref() {
+                    lines.push(truncate_cells_middle(
+                        &format!("working dir {}", sanitize_path_bytes(dir)),
+                        width,
+                    ));
+                }
             }
         }
+    }
+    if remaining > 0 {
+        lines.push(format!("... {remaining} more (PageDown)"));
     }
     lines
 }
@@ -184,6 +193,7 @@ pub(super) fn listener_row(
     width: usize,
 ) -> String {
     let marker = if selected { "›" } else { " " };
+    let scope = crate::port_detail::bind_scope(listener.key.address);
     let endpoint = endpoint_display(listener);
     let process = listener
         .process_name
@@ -224,16 +234,20 @@ pub(super) fn listener_row(
         "—"
     };
     if width < 80 {
-        let endpoint_width = width.saturating_sub(32).max(10);
-        let endpoint = truncate_cells_middle(&endpoint, endpoint_width);
-        let process = truncate_cells(&process, 10);
-        return truncate_cells(
-            &format!(
-                "{marker} {endpoint} {process:<10} {:>5} {signal}",
-                listener.key.pid
-            ),
-            width,
-        );
+        let signal = if missing && width < 52 {
+            "GONE"
+        } else {
+            signal
+        };
+        let status = format!(" {:>5} {signal}", listener.key.pid);
+        let port = format!(":{}", listener.key.port);
+        let process_width = if width < 40 { 4 } else { 8 };
+        let budget = width
+            .saturating_sub(8 + process_width + crate::display::cell_width(&status) + port.len())
+            .min(22);
+        let address = truncate_cells_middle(endpoint.trim_end_matches(&port), budget);
+        let row = format!("{marker}{scope:<5} {address}{port}{status} {process}");
+        return truncate_cells(&row, width);
     }
     let mut process = truncate_cells_middle(&process, 12);
     let padding = 12usize.saturating_sub(crate::display::cell_width(&process));
@@ -247,9 +261,13 @@ pub(super) fn listener_row(
         " {process} {:>5} {uptime:>6} {tty}{signal}",
         listener.key.pid
     );
-    let available = width.saturating_sub(1 + crate::display::cell_width(&columns));
+    let available = width.saturating_sub(7 + crate::display::cell_width(&columns));
     let endpoint = truncate_cells_middle(&endpoint, available);
-    truncate_cells(&format!("{marker}{endpoint:<21}{columns}"), width)
+    let pad = available.min(21);
+    truncate_cells(
+        &format!("{marker}{scope:<5} {endpoint:<pad$}{columns}"),
+        width,
+    )
 }
 
 fn endpoint_display(listener: &crate::domain::Listener) -> String {
