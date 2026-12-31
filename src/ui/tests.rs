@@ -401,6 +401,23 @@ fn missing_requested_selection_is_not_replaced_by_first_row() {
 }
 
 #[test]
+fn narrow_filter_keeps_all_shortcuts_and_close_hint() {
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut snapshot = japanese_artifact_app().snapshot();
+    snapshot.interaction.tab = AppTab::Storage;
+    snapshot.interaction.filter_modal = true;
+    for width in [40, 80] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        terminal.draw(|frame| render_app(frame, &snapshot)).unwrap();
+        let screen = terminal.backend().to_string();
+        assert!(
+            screen.contains("partial") && screen.contains("Enter"),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
 fn narrow_ports_end_keeps_the_last_listener_visible() {
     use crate::{
         app::{AppController, AppInput},
