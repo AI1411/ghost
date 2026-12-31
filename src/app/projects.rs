@@ -14,7 +14,7 @@ pub enum StorageView {
     Changes,
     Project {
         path: PathBuf,
-        query: String,
+        list_query: Option<String>,
         scroll: usize,
     },
 }
@@ -166,7 +166,7 @@ impl AppController {
         if let Some(row) = snapshot.project_rows().iter().find(|row| row.key() == key) {
             self.change_storage_view(StorageView::Project {
                 path: row.path.to_owned(),
-                query: self.interaction.search.clone(),
+                list_query: Some(self.interaction.search.clone()),
                 scroll: self.interaction.scroll,
             });
         }

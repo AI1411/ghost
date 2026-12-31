@@ -293,7 +293,7 @@ impl AppController {
             self.missing_listener = None;
             self.change_storage_view(StorageView::Project {
                 path,
-                query: String::new(),
+                list_query: None,
                 scroll: 0,
             });
             return vec![AppAction::Render(Box::new(self.snapshot()))];
@@ -662,15 +662,10 @@ impl AppController {
             self.interaction.detail_scroll = 0;
             return vec![AppAction::Render(Box::new(self.snapshot()))];
         }
-        let reverse = self
-            .interaction
-            .ports_return
-            .last()
-            .is_some_and(|state| state.tab == AppTab::Ports);
-        if self.interaction.tab == AppTab::Storage && !reverse {
+        if self.interaction.tab == AppTab::Storage {
             if let StorageView::Project {
                 path,
-                query,
+                list_query: Some(query),
                 scroll,
             } = self.interaction.storage_view.clone()
             {

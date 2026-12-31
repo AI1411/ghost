@@ -727,6 +727,23 @@ fn p_with_one_related_listener_selects_it_and_escape_restores_storage() {
 }
 
 #[test]
+fn reverse_lookup_then_open_from_list_returns_to_list_first() {
+    let mut app = app_with_related_artifact(vec![listener(3000, Some("/repo/app"))]);
+    app.open_port(3000);
+    for key in [
+        AppInput::JumpToPorts,
+        AppInput::ToggleProjects,
+        AppInput::ToggleProjects,
+        AppInput::Enter,
+        AppInput::Escape,
+    ] {
+        app.handle_input(key, 0, 24, 80);
+    }
+    assert_eq!(app.interaction.storage_view, StorageView::Projects);
+    assert!(app.interaction.selection_key.is_some());
+}
+
+#[test]
 fn reverse_lookup_restores_exact_listener_and_nested_project() {
     let target = listener(3000, Some("/repo/app"));
     let mut app = app_with_related_artifact(vec![target.clone(), listener(3001, Some("/other"))]);

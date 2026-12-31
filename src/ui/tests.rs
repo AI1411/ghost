@@ -130,7 +130,7 @@ fn empty_lists_distinguish_in_progress_zero_and_filtered() {
         .contains("0 of 2"));
     snapshot.interaction.storage_view = crate::app::StorageView::Project {
         path: "/repo/app".into(),
-        query: String::new(),
+        list_query: Some(String::new()),
         scroll: 0,
     };
     assert!(storage_text_lines(&snapshot, 80, 24)
