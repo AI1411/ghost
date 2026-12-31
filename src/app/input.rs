@@ -8,8 +8,15 @@ impl AppController {
         viewport_height: usize,
         viewport_width: usize,
     ) -> Vec<AppAction> {
-        if self.interaction.breakdown.is_some() && input != AppInput::Quit {
-            return self.handle_breakdown(input, viewport_height);
+        if self.interaction.breakdown.is_some() {
+            match input {
+                AppInput::Rescan | AppInput::OpenTab(_) | AppInput::NextTab => {
+                    self.interaction.breakdown = None;
+                }
+                AppInput::ShowHelp | AppInput::ShowDiagnostics | AppInput::Quit => {}
+                _ if self.is_overlay_open() => {}
+                _ => return self.handle_breakdown(input, viewport_height),
+            }
         }
         if self.interaction.process_stop_review.is_some()
             && !matches!(input, AppInput::Quit | AppInput::Resize)

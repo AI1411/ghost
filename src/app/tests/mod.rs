@@ -484,8 +484,18 @@ fn storage_breakdown_is_read_only_and_restores_parent_and_detail() {
         app.handle_input(input, 0, 24, 80);
     }
     assert_eq!(app.interaction.breakdown.as_ref().unwrap().cursor, 1);
+    for shortcut in [AppInput::ShowDiagnostics, AppInput::ShowHelp] {
+        app.handle_input(shortcut, 0, 24, 80);
+        assert!(app.is_overlay_open());
+        app.handle_input(AppInput::Escape, 0, 24, 80);
+        assert_eq!(app.interaction.breakdown.as_ref().unwrap().cursor, 1);
+    }
     app.handle_input(AppInput::Escape, 0, 24, 80);
     assert_eq!(app.interaction, detail);
+    app.handle_input(AppInput::Enter, 0, 24, 80);
+    app.handle_input(AppInput::NextTab, 0, 24, 80);
+    assert!(app.interaction.breakdown.is_none());
+    assert_eq!(app.interaction.tab, AppTab::Ports);
 }
 
 #[test]

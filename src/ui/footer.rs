@@ -19,11 +19,16 @@ pub(super) fn key_hints(snapshot: &RenderSnapshot, width: usize) -> String {
 
 fn hints(snapshot: &RenderSnapshot) -> Vec<&'static str> {
     let state = &snapshot.interaction;
-    if let Some(tree) = &state.breakdown {
+    if let Some(tree) = state
+        .breakdown
+        .as_ref()
+        .filter(|_| !state.help_open && !state.diagnostics_open)
+    {
         let mut hints = vec!["Esc back"];
         if !tree.current().children.is_empty() {
             hints.extend(["Enter open", "Up/Down move", "Home/End first/last"]);
         }
+        hints.extend(["i diagnostics", "? help"]);
         return hints;
     }
     if let Some(review) = &state.process_stop_review {
