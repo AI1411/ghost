@@ -8,6 +8,9 @@ pub(super) fn storage_text_lines(
     if snapshot.interaction.detail_key.is_some() {
         return storage_detail_view_lines(snapshot, width, height);
     }
+    if snapshot.interaction.storage_view == crate::app::StorageView::Projects {
+        return project_lines(snapshot, width, height);
+    }
     let kind_filter = if snapshot.interaction.storage_kind_filters.is_empty() {
         "all".to_string()
     } else {
@@ -36,17 +39,7 @@ pub(super) fn storage_text_lines(
             .join("+")
     };
     let filter = format!("{kind_filter}/{state_filter}");
-    let filtered = snapshot
-        .artifacts
-        .iter()
-        .filter(|item| {
-            artifact_passes_filters(
-                item,
-                &snapshot.interaction.storage_kind_filters,
-                &snapshot.interaction.storage_state_filters,
-            ) && artifact_matches_search(item, snapshot.interaction.active_search())
-        })
-        .collect::<Vec<_>>();
+    let filtered = snapshot.visible_artifacts();
     let filtered_total = ByteCount::total(filtered.iter().map(|item| item.artifact.size));
     let scroll = snapshot
         .interaction
@@ -319,4 +312,57 @@ fn artifact_age(item: &ArtifactPresentation) -> String {
         return "future".to_string();
     };
     format_elapsed(duration.as_secs())
+}
+
+fn project_lines(snapshot: &RenderSnapshot, width: usize, height: usize) -> Vec<String> {
+    let rows = snapshot.project_rows();
+    let state = &snapshot.interaction;
+    let selected = state
+        .selection_key
+        .clone()
+        .or_else(|| rows.first().map(|row| row.key()));
+    let mut lines = vec![
+        "PROJECTS - Enter items - g all items - / search path".to_string(),
+        "    TOTAL     CANDIDATES  TCP PORTS        PROJECT".to_string(),
+    ];
+    if rows.is_empty() {
+        lines.push("No matching projects".into());
+    }
+    let complete = matches!(&snapshot.ports, Observation::Success {value, ..} if value.iter().all(|listener| listener.project_boundary.is_some()));
+    for row in rows
+        .iter()
+        .skip(state.scroll.min(rows.len().saturating_sub(1)))
+        .take(storage_list_capacity(height))
+    {
+        let marker = if Some(row.key()) == selected {
+            ">"
+        } else {
+            " "
+        };
+        let ports = if row.ports.is_empty() {
+            if complete { "none" } else { "unknown" }.to_owned()
+        } else {
+            let mut ports = row
+                .ports
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if !complete {
+                ports.push('?');
+            }
+            ports
+        };
+        let path = truncate_cells_middle(&sanitize_path_bytes(row.path), width.saturating_sub(44));
+        lines.push(format!(
+            "{marker} {:>10} {:>11}  {:<16} {path}",
+            format_byte_count(row.total),
+            format_byte_count(row.candidates),
+            truncate_cells(&ports, 16)
+        ));
+    }
+    if !matches!(snapshot.disk, DiskScanStatus::Success { .. }) {
+        lines.push("Incomplete scan · totals may change".into());
+    }
+    lines
 }

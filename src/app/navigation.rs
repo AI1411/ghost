@@ -117,17 +117,7 @@ impl AppController {
                     .collect()
             }
             AppTab::Storage => {
-                let visible = snapshot
-                    .artifacts
-                    .iter()
-                    .filter(|item| {
-                        artifact_passes_filters(
-                            item,
-                            &self.interaction.storage_kind_filters,
-                            &self.interaction.storage_state_filters,
-                        ) && artifact_matches_search(item, self.interaction.active_search())
-                    })
-                    .collect::<Vec<_>>();
+                let visible = snapshot.visible_artifacts();
                 let selected_key = self
                     .interaction
                     .detail_key
@@ -229,16 +219,17 @@ impl AppController {
     }
 
     pub(super) fn current_storage_keys(&self) -> Vec<String> {
-        self.snapshot()
-            .artifacts
-            .iter()
-            .filter(|item| {
-                artifact_passes_filters(
-                    item,
-                    &self.interaction.storage_kind_filters,
-                    &self.interaction.storage_state_filters,
-                ) && artifact_matches_search(item, self.interaction.active_search())
-            })
+        let snapshot = self.snapshot();
+        if self.interaction.storage_view == StorageView::Projects {
+            return snapshot
+                .project_rows()
+                .iter()
+                .map(|row| row.key())
+                .collect();
+        }
+        snapshot
+            .visible_artifacts()
+            .into_iter()
             .map(|item| artifact_key(&item.artifact.path))
             .collect()
     }
